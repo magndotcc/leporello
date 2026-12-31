@@ -9,7 +9,9 @@ The first release of Leporello: photo books, calendars, cards and posters, desig
 
 **First start:** the Windows and Mac files aren't signed by a paid developer account. On Windows choose **More info**, then **Run anyway**. On a Mac open it once, then choose **Open Anyway** in **System Settings › Privacy & Security**.
 
+**Updates** install by themselves from now on. With the `.deb`, Leporello tells you when one is out.
+
 **Good to know**
 
 - Linux is tested by hand. Windows and Mac are built and tested automatically, but nobody has used them by hand yet. Please report what's odd.
-- Ordering through Gelato hasn't been tried with a real account yet, and the CEWE cover size is calculated. Look at the printer's preview before you pay.
+- You order and pay on the website of CEWE or Gelato; Leporello makes the print files and shows the steps. No real order has been placed yet, and cover sizes are calculated. Look at the printer's preview before you pay.

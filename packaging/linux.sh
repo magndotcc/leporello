@@ -31,3 +31,8 @@ Description: Photo books and calendars
  Design photo books, calendars, cards and posters and have them printed.
 C
 dpkg-deb --root-owner-group --build "$r" "dist/leporello_${v}_amd64.deb"
+
+# Install it for a made-up user and let it update itself, to know that both work.
+mkdir "$t/home"
+HOME="$t/home" XDG_DATA_HOME="$t/home/.local/share" "$d/setup.sh"
+python3 tools/update_test.py "$t/home/.local/bin/leporello" "dist/leporello-$v-linux-x86_64.tar.gz" "$v" "$t/home"

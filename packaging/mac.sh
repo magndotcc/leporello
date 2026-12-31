@@ -32,3 +32,9 @@ codesign --force --deep --sign - "$t/dmg/Leporello.app"
 codesign --verify --deep --strict "$t/dmg/Leporello.app"
 ln -s /Applications "$t/dmg/Applications"
 hdiutil create -volname Leporello -srcfolder "$t/dmg" -format UDZO -ov "dist/Leporello-$v-mac-arm64.dmg"
+
+# Install it once and let it update itself, to know that both work.
+hdiutil attach -nobrowse -readonly -mountpoint "$t/disk" "dist/Leporello-$v-mac-arm64.dmg" >/dev/null
+mkdir "$t/apps" && ditto "$t/disk/Leporello.app" "$t/apps/Leporello.app"
+hdiutil detach "$t/disk" >/dev/null
+python3 tools/update_test.py "$t/apps/Leporello.app/Contents/MacOS/leporello" "dist/Leporello-$v-mac-arm64.dmg" "$v"

@@ -1,8 +1,7 @@
-# Builds, tests and packages Leporello on all three systems. A version tag also makes a draft release.
+# Builds, tests and packages Leporello for Mac and Windows. Linux is built with packaging/linux-box.sh.
 name: Release
 on:
   push:
-    tags: ["v*"]
     branches: ["release-*"]
 permissions:
   contents: read
@@ -13,36 +12,6 @@ env:
   BLOOD: "0.0.23"
   VERSION: "0.1.0"
 jobs:
-  linux:
-    # The oldest supported Ubuntu, so the program also starts on older systems.
-    runs-on: ubuntu-22.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-      - name: Compiler and libraries
-        run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/llvm.asc >/dev/null
-          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list
-          sudo apt-get update -q
-          sudo apt-get install -qy clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-liberation libarchive-tools
-          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
-          curl -fsSLo "$RUNNER_TEMP/b.tgz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz"
-          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $RUNNER_TEMP/b.tgz" | sha256sum -c
-          mkdir "$RUNNER_TEMP/blood" && tar xzf "$RUNNER_TEMP/b.tgz" -C "$RUNNER_TEMP/blood"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - name: Install with the script people use
-        run: ./install.sh
-      - run: cd app && blood test
-      - run: node --test relay/worker.test.mjs
-      - name: Draw every screen
-        run: python3 tools/smoke.py build/leporello
-      - name: Package
-        run: packaging/linux.sh "$VERSION"
-      - uses: actions/upload-artifact@v4
-        with: { name: linux, path: dist/ }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: screens-linux, path: smoke/, if-no-files-found: ignore }
   mac:
     runs-on: macos-15
     timeout-minutes: 45
@@ -98,16 +67,3 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: screens-windows, path: smoke/, if-no-files-found: ignore }
-  release:
-    needs: [linux, mac, windows]
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    permissions: { contents: write }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with: { path: in }
-      - env: { GH_TOKEN: "${{ github.token }}" }
-        run: |
-          mkdir out && cp in/linux/* in/mac/* in/windows/* out/ && cd out && sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --title "Leporello ${GITHUB_REF_NAME#v}" --notes-file ../packaging/notes.md

@@ -43,3 +43,48 @@ test "addresses are checked before Gelato sees them" {
     a.addressLine1 = ""
     assert address_problem(a, true).contains("Straße")
 }
+
+test "Gelato's website gets covers in the sizes Gelato uses" {
+    let ids = ["book-portrait", "book-square-20", "book-square-28", "softcover-portrait"]
+    let sizes: Vec<Vec<f64>> = [[478.0, 326.0, 483.0, 491.0], [458.0, 246.0, 463.0, 471.0], [616.8, 325.4, 621.8, 629.8], [428.71, 286.0, 434.33, 442.13]]
+    for i in 0..ids.len() {
+        let p = leporello.product(ids[i]) ?? leporello.products()[0].clone()
+        let a = leporello.export.gelato_cover(p, 28)
+        let b = leporello.export.gelato_cover(p, 100)
+        let c = leporello.export.gelato_cover(p, 200)
+        for d in [a.w - sizes[i][0], a.h - sizes[i][1], b.w - sizes[i][2], c.w - sizes[i][3]] { assert std.f64.abs(d) < 0.01 }
+        assert a.front_x >= a.spine_x + a.spine_w && a.front_x + p.w <= a.w && a.back_x + p.w <= a.spine_x
+    }
+}
+
+test "nobody needs an API key, and someone who has one can add and remove it" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = leporello.desk.open(t.path().clone(), t.path().clone(), 2027, leporello.font.Fonts { all: [] })
+        let c = ui.Cmds<leporello.desk.Msg>.new()
+        leporello.desk.update(mut s, .Printer(1), mut c)
+        assert !s.linking && !s.bad
+        leporello.desk.update(mut s, .ChangeGelato, mut c)
+        assert s.linking
+        leporello.desk.update(mut s, .CloseGelato, mut c)
+        assert !s.linking
+        leporello.desk.update(mut s, .ChangeGelato, mut c)
+        leporello.desk.update(mut s, .ConnectGelato, mut c)
+        assert s.linking && s.bad
+        s.form[0].set("a-key")
+        leporello.desk.update(mut s, .ConnectGelato, mut c)
+        assert s.linking
+        leporello.desk.update(mut s, .Uploads("own"), mut c)
+        leporello.desk.update(mut s, .ConnectGelato, mut c)
+        assert s.linking
+        leporello.desk.update(mut s, .Uploads("shared"), mut c)
+        s.press = 0
+        leporello.desk.update(mut s, .ConnectGelato, mut c)
+        assert !s.linking && s.form[0].value.is_empty()
+        let kept = leporello.desk.load_settings(t.path().clone())
+        assert kept.uploads == "shared" && kept.gelato_key == "a-key"
+        leporello.desk.update(mut s, .ForgetGelato, mut c)
+        assert leporello.desk.load_settings(t.path().clone()).gelato_key.is_empty()
+    }
+}

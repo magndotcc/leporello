@@ -1,0 +1,10 @@
+# The oldest supported Ubuntu, so the program also starts on older systems.
+FROM docker.io/library/ubuntu:22.04
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update -q && apt-get install -qy ca-certificates curl python3 xz-utils && \
+ curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o /etc/apt/trusted.gpg.d/llvm.asc && \
+ echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" > /etc/apt/sources.list.d/llvm.list && \
+ apt-get update -q && apt-get install -qy clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-liberation libarchive-tools git
+RUN curl -fsSLo /b.tgz https://github.com/anomalyco/blood/releases/download/v0.0.23/blood-0.0.23-linux-x86_64.tar.gz && \
+ echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  /b.tgz" | sha256sum -c && mkdir /blood && tar xzf /b.tgz -C /blood
+ENV PATH=/usr/lib/llvm-19/bin:/blood:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

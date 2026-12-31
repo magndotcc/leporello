@@ -93,7 +93,7 @@ pub fn tools() -> Vec<ToolInfo> {
         ToolInfo { name: "duplicate_page", about: "Copy a double page of a book and insert it right after.", props: "$P,$PAGE", required: "\"project\",\"page\"" },
         ToolInfo { name: "redo", about: "Bring back what undo took away.", props: P.clone(), required: "\"project\"" },
         ToolInfo { name: "undo", about: "Go back one change, whoever made it.", props: P.clone(), required: "\"project\"" },
-        ToolInfo { name: "export_pdf", about: "Write print files. `gelato` gives one PDF, `cewe` gives cover and inner pages for CEWE's upload page. Ordering is done by the user in the app, never by an agent.", props: "$P,\"printer\":{\"type\":\"string\",\"enum\":[\"gelato\",\"cewe\"]},\"dir\":{\"type\":\"string\",\"description\":\"folder to write to, as an absolute path\"}", required: "\"project\",\"dir\"" },
+        ToolInfo { name: "export_pdf", about: "Write print files. `gelato` gives one PDF in Gelato's layout, `cewe` gives cover and inner pages for CEWE's upload page, `any` gives one PDF for any other printer. Ordering is done by the user in the app, never by an agent.", props: "$P,\"printer\":{\"type\":\"string\",\"enum\":[\"gelato\",\"cewe\",\"any\"]},\"dir\":{\"type\":\"string\",\"description\":\"folder to write to, as an absolute path\"}", required: "\"project\",\"dir\"" },
         ToolInfo { name: "import_cewe", about: "Open a CEWE photo book (.mcf or .mcfx) as a new project. CEWE's own backgrounds and clip art can't come along.", props: "\"path\":{\"type\":\"string\",\"description\":\"absolute path\"}", required: "\"path\"" },
     ]
 }
@@ -319,9 +319,11 @@ pub fn export(name: str, p: leporello.Project, printer: str, dir: str, fonts: le
         if p.pages.len() < 3 { fail no("The book has no pages yet.") }
         save(std.path.join(dir, "$name-cover.pdf"), [leporello.export.cover_sheet(p, product, fonts, cover)], p, fonts, mut out)?
         save(std.path.join(dir, "$name-pages.pdf"), leporello.export.inner(p, product, fonts), p, fonts, mut out)?
-    } else if printer == "gelato" || printer.is_empty() {
+    } else if printer == "gelato" {
+        save(std.path.join(dir, "$name-gelato.pdf"), leporello.export.single(p, product, fonts, leporello.export.gelato_cover(product, count)), p, fonts, mut out)?
+    } else if printer == "any" {
         save(std.path.join(dir, "$name.pdf"), leporello.export.single(p, product, fonts, cover), p, fonts, mut out)?
-    } else { fail no("`printer` is gelato or cewe.") }
+    } else { fail no("`printer` is gelato, cewe or any.") }
     out
 }
 

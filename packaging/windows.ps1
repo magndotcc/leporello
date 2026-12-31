@@ -15,4 +15,6 @@ $setup = Resolve-Path "dist\Leporello-$v-windows-setup.exe"
 Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/DIR=$env:RUNNER_TEMP\lep" -Wait
 & "$env:RUNNER_TEMP\lep\leporello.exe" list_products | Select-Object -First 3
 if ($LASTEXITCODE) { throw "the installed program doesn't run" }
+python tools/update_test.py "$env:RUNNER_TEMP\lep\leporello.exe" $setup $v
+if ($LASTEXITCODE) { throw "the update failed" }
 Start-Process "$env:RUNNER_TEMP\lep\unins000.exe" -ArgumentList "/VERYSILENT" -Wait

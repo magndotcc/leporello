@@ -26,6 +26,7 @@ priv fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs
 pub fn run(home: str, user: str, year: i64, move fonts: leporello.font.Fonts) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     {
         let s = open(home, user, year, move fonts)
+        s.me = std.sys.Process.self_path() ?? ""
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         let seen = false
@@ -41,6 +42,7 @@ pub fn run(home: str, user: str, year: i64, move fonts: leporello.font.Fonts) ->
 pub fn screens(home: str, user: str, year: i64, move fonts: leporello.font.Fonts, dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } {
     {
         let s = open(home, user, year, move fonts)
+        s.me = std.sys.Process.self_path() ?? ""
         let r = ui.app.Runner.open_headless<ui.app.Main, Msg>(.Retina2x)
         defer r.close()
         let ok = true
@@ -70,6 +72,7 @@ pub fn screens(home: str, user: str, year: i64, move fonts: leporello.font.Fonts
             s.preview = false
             s.screen = .Order; s.refresh(); if !s.made.cewe { s.press = 1 }
             shoot(mut r, mut s, std.path.join(dir, "order-$n.png"), mut ok)
+            if s.made.cewe { s.press = 1; s.set.lang = "de"; shoot(mut r, mut s, std.path.join(dir, "gelato-$n.png"), mut ok); s.set.lang = "en"; s.press = 0 }
         }
         s.product = 1
         s.screen = .New

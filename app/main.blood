@@ -85,6 +85,15 @@ pub fn main() -> u8 {
             let year = if today.m >= 7 { today.y + 1 } else { today.y }
             if args.is_empty() { return window(home, year)? }
             if args[0] == "_job" { return leporello.desk.job(home, leporello.font.Fonts.load()?, "${std.sys.Clock.wall().ns / 1_000_000_000}") }
+            if args[0] == "_update" {
+                // Tests pass their own list of versions and the version to update from.
+                let me = std.sys.Process.self_path()?
+                let list = if args.len() == 3 { args[1].clone() } else { "" }
+                let f = leporello.update.work(home, user()?, me, if args.len() == 3 { args[2].clone() } else { leporello.agent.VERSION }, list)?
+                if !f.version.is_empty() { std.sys.Fs.write_atomic(leporello.update.report(home), std.bytes.of_str(std.json.encode(f)))? }
+                std.sys.Stdio.write_out("${std.json.encode(f)}\n")?
+                return 0
+            }
             if args[0] == "connect" {
                 let me = std.sys.Process.self_path()?
                 let known = leporello.connect.agents(user()?, me)

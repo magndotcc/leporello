@@ -98,6 +98,17 @@ pub enum Msg {
     Printer { index: u64 }
     ShowFiles
     ShowData
+    Uploads { to: str }
+    ConnectGelato
+    ChangeGelato
+    Restart
+    GetUpdate
+    /// Turns automatic updates on or off.
+    Updates
+    OpenGelato
+    FinishAtGelato
+    CloseGelato
+    ForgetGelato
     ShowProblem { index: u64 }
     Connect
     NoAgents
@@ -116,9 +127,13 @@ pub struct Settings {
     pub gelato_key: str = ""
     pub relay: str = ""
     pub relay_key: str = ""
+    /// How print files reach Gelato: "shared" is Leporello's own service, "own" is `relay`. Empty until chosen.
+    pub uploads: str = ""
     pub ship: leporello.gelato.Address = leporello.gelato.Address {}
     /// Whether the question about connecting agents was answered.
     pub agents_asked: bool = false
+    /// Whether new versions install by themselves.
+    pub updates: bool = true
 }
 
 pub struct Entry { pub name: str, pub title: str, pub product: str, pub w: f64, pub h: f64, pub pages: u64, pub rev: u64 }
@@ -137,6 +152,11 @@ pub struct Ghost { pub id: u64, pub x: f64, pub y: f64, pub from_x: f64, pub fro
 pub struct State {
     pub home: str = ""
     pub user: str = ""
+    /// This program. Kept from the start, because an update puts another file in its place.
+    pub me: str = ""
+    /// Seconds the window has been open, and a newer version once there is one.
+    pub age: u64 = 0
+    pub found: leporello.update.Found = leporello.update.Found {}
     pub year: i64 = 2027
     pub set: Settings = Settings {}
     pub screen: Screen = .Home
@@ -201,6 +221,8 @@ pub struct State {
     pub issues: Vec<Problem> = []
     /// How to print: 0 CEWE, 1 Gelato, 2 a PDF for anyone.
     pub press: u64 = 0
+    /// Whether the Gelato account and the way for print files are being set up.
+    pub linking: bool = false
     pub files: Vec<str> = []
     pub can_undo: bool = false
     pub can_redo: bool = false
@@ -882,6 +904,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
     match move msg {
         .Tick => {
             s.listen()
+            s.look_for_update()
             // An agent may have changed the open project.
             if s.screen == .Editor && s.grab == .None {
                 if (try leporello.store.load(s.home, s.name)) is .Ok(p) { if p.rev != s.p.rev { s.reload(); s.say("Changed by an agent. Undo takes it back.", "Von einem Agenten geändert. Rückgängig macht es ungeschehen.") } }
@@ -1100,14 +1123,26 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .MorePhotos => { s.adding = true; s.screen = .New; if s.folder.is_empty() { s.start_folder() } }
         .Language => { s.set.lang = if s.set.lang == "de" { "en" } else { "de" }; s.keep_settings(); s.refresh() }
         .Dark => { s.set.dark = !s.set.dark; s.keep_settings() }
-        .Export { printer } => {
-            let dir = std.path.join(s.user, s.t("Documents", "Dokumente"))
-            if !(std.sys.Fs.exists(dir) ?? false) { dir = std.path.join(s.user, "Documents") }
-            try { s.files = leporello.ops.export(s.name, s.p, printer, std.path.join(dir, "Leporello"), s.fonts)?; s.note = "" } catch { leporello.store.Refused { why } => s.warn(why) }
-        }
+        .Export { printer } => s.save_files(printer)
         .Printer { index } => { s.press = index; s.note = ""; s.files = []; s.find_papers() }
         .ShowFiles => { if !s.files.is_empty() { let at = std.path.parent(s.files[0]) ?? s.files[0].clone(); s.browser(at) } }
         .ShowData => s.browser(s.home.clone())
+        .Uploads { to } => { s.set.uploads = to.clone(); s.note = ""; s.forget_price(); s.keep_settings() }
+        .OpenGelato => s.browser("https://dashboard.gelato.com")
+        .Restart => { if s.job.is_empty() && s.start([]) { cmds.quit() } }
+        .GetUpdate => s.browser(leporello.update.PAGE)
+        .Updates => { s.set.updates = !s.set.updates; s.keep_settings() }
+        .FinishAtGelato => { s.save_files("gelato"); if !s.files.is_empty() { s.browser("https://dashboard.gelato.com") } }
+        .CloseGelato => { s.linking = false; s.note = "" }
+        .ForgetGelato => { if s.job.is_empty() { s.set.gelato_key = ""; s.form[0].set(""); s.linking = false; s.choices = []; s.note = ""; s.forget_price(); s.keep_settings() } }
+        .ChangeGelato => { if s.job.is_empty() { s.linking = true; s.note = "" } }
+        .ConnectGelato => {
+            s.take_form()
+            if s.set.gelato_key.is_empty() { s.warn(s.t("Paste your Gelato API key first.", "Füge zuerst deinen Gelato-API-Schlüssel ein.")) }
+            else if s.set.uploads.is_empty() { s.warn(s.t("Choose how your print file gets to Gelato.", "Wähle, wie deine Druckdatei zu Gelato kommt.")) }
+            else if s.set.uploads == "own" && !s.set.relay.starts_with("https://") { s.warn(s.t("The address of your upload service has to start with https://.", "Die Adresse deines Upload-Dienstes muss mit https:// beginnen.")) }
+            else { s.linking = false; s.note = ""; s.form[0].set(""); s.form[2].set(""); s.keep_settings(); s.find_papers() }
+        }
         .ShowProblem { index } => {
             if index < s.issues.len() {
                 let q = s.issues[index].clone()
@@ -1117,7 +1152,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         }
         .OpenCewe => s.browser("https://www.cewe.de/cewe-fotobuch-von-pdf-konfigurator.html")
         .Connect => {
-            let me = std.sys.Process.self_path() ?? "leporello"
+            let me = if s.me.is_empty() { "leporello" } else { s.me.clone() }
             let known = leporello.connect.agents(s.user, me)
             let ran = leporello.connect.service(s.user, me)
             s.set.agents_asked = true
@@ -1363,9 +1398,19 @@ priv fn State.forget_price(mut s: State) {
 priv fn job_path(home: str) -> str { std.path.join(home, "job.json") }
 priv fn report_path(home: str) -> str { std.path.join(home, "report.json") }
 
-/// Gelato's papers show up by themselves once it's chosen.
+/// Writes print files to the documents folder. None are left listed when it fails.
+priv fn State.save_files(mut s: State, printer: str) needs { std.sys.Fs } {
+    let dir = std.path.join(s.user, s.t("Documents", "Dokumente"))
+    if !(std.sys.Fs.exists(dir) ?? false) { dir = std.path.join(s.user, "Documents") }
+    s.files = []
+    try { s.files = leporello.ops.export(s.name, s.p, printer, std.path.join(dir, "Leporello"), s.fonts)?; s.note = "" } catch { leporello.store.Refused { why } => s.warn(why) }
+}
+
+/// With an account connected, Gelato's papers show up by themselves once it's chosen.
 priv fn State.find_papers(mut s: State) needs { std.sys.Fs, std.sys.Process } {
-    if s.press == 1 && s.choices.is_empty() && s.job.is_empty() && !s.set.gelato_key.is_empty() && !s.set.relay.is_empty() { s.ask("find") }
+    if s.press != 1 || s.set.gelato_key.is_empty() { return }
+    if s.set.uploads.is_empty() { s.linking = true }
+    if !s.linking && s.choices.is_empty() && s.job.is_empty() { s.ask("find") }
 }
 
 /// Starts the next step of an order in its own process.
@@ -1387,12 +1432,34 @@ priv fn State.ask(mut s: State, step: str) needs { std.sys.Fs, std.sys.Process }
     std.sys.Fs.remove(report_path(s.home)) ?? ()
     let ok = try {
         leporello.store.write_private(job_path(s.home), std.json.encode(j))?
-        let cmd = std.sys.command(std.sys.Process.self_path()?)
-        cmd.args = ["_job"]
+        s.start(["_job"])
+    } catch { std.sys.IoError { .. } => false }
+    if ok { s.job = step.clone(); s.waited = 0 } else { let why = s.t("The order couldn't be started.", "Die Bestellung ließ sich nicht starten."); s.warn(why) }
+}
+
+/// Starts Leporello itself once more, on its own.
+priv fn State.start(s: State, args: Vec<str>) -> bool needs { std.sys.Process } {
+    try {
+        let cmd = std.sys.command(s.me)
+        cmd.args = args.clone()
         let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
         match move child.detach() { .Ok(_) => true, .Err(e) => { let std.sys.IoDetachError { child: left, .. } = move e; std.sys.IoChild.abort(move left); false } }
     } catch { std.sys.IoError { .. } => false }
-    if ok { s.job = step.clone(); s.waited = 0 } else { let why = s.t("The order couldn't be started.", "Die Bestellung ließ sich nicht starten."); s.warn(why) }
+}
+
+/// Looks for a new version soon after the start and then every six hours, until one is there.
+priv fn State.look_for_update(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    s.age += 1
+    if !s.set.updates || !s.found.version.is_empty() { return }
+    if s.age % 21600 == 5 && leporello.update.way(s.me, s.user) != .Never { std.sys.Fs.remove(leporello.update.report(s.home)) ?? (); let _ = s.start(["_update"]) }
+    if s.age % 5 == 0 {
+        let text = std.sys.Fs.read_text(leporello.update.report(s.home)) ?? ""
+        if !text.is_empty() {
+            std.sys.Fs.remove(leporello.update.report(s.home)) ?? ()
+            let f = std.json.decode<leporello.update.Found>(text) ?? leporello.update.Found {}
+            if leporello.update.newer(f.version, leporello.agent.VERSION) { s.found = f }
+        }
+    }
 }
 
 /// Picks up what the background process found.

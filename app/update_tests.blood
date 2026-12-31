@@ -1,0 +1,20 @@
+namespace leporello.update
+
+test "only a later version counts" {
+    assert newer("0.1.1", "0.1.0") && newer("0.10.0", "0.9.9") && newer("1.0.0", "0.99.99")
+    for bad in ["0.1.0", "0.0.9", "", "0.2", "0.2.x", "0.-1.0", "v0.2.0", "0.2.0.1"] { assert !newer(bad, "0.1.0") }
+}
+
+test "updates come from Leporello's own releases and nowhere else" {
+    assert allowed("${FILES}v0.2.0/leporello.tar.gz", LIST)
+    for bad in ["https://github.com/other/leporello/releases/download/v1/x", "http://127.0.0.1:1/x", "${FILES}../../../../other/x", ""] { assert !allowed(bad, LIST) }
+    assert allowed("http://127.0.0.1:1/x", "http://127.0.0.1:1/update.json") && !allowed("https://example.org/x", "http://127.0.0.1:1/update.json")
+}
+
+test "a program that isn't installed is left alone" {
+    provide { std.sys.Host } {
+        assert way("/home/a/src/build/leporello", "/home/a") == .Never
+        assert bundle("/Applications/Leporello.app/Contents/MacOS/leporello") == "/Applications/Leporello.app"
+        assert bundle("/usr/bin/leporello").is_empty()
+    }
+}

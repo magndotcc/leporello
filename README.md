@@ -20,7 +20,7 @@ Make photo books, calendars, cards and posters on your own computer, then have t
 | Way | How it works |
 | --- | --- |
 | CEWE | Leporello saves the cover and the pages as two PDFs and opens CEWE's upload page. You pay there. Books only. |
-| Gelato | You order inside Leporello, through your own Gelato account. |
+| Gelato | Leporello saves one PDF and opens Gelato's website, with the steps to follow. You sign in and pay there. |
 | Any other printer | One PDF with 3 mm bleed. |
 
 ![The print screen](docs/order-unser-jahr.png)
@@ -28,11 +28,15 @@ Make photo books, calendars, cards and posters on your own computer, then have t
 Check the preview the printer shows you before you pay:
 
 - The CEWE cover size is worked out from page count and paper, not taken from CEWE's own template.
-- Gelato ordering was built from their documentation and tested against a stand-in, not yet with a real account.
+- The Gelato cover size follows sheets measured for books of 28, 100 and 200 pages. No order has been placed with a real account yet.
 
-### Setting up Gelato
+### Ordering without leaving Leporello
 
-Gelato fetches print files from a web address, so you need a small upload service of your own. [relay/](relay) has one for Cloudflare Workers. It needs a password to upload, and files go away after 7 days.
+Nobody needs this to print. If you have a Gelato API key, Leporello can show prices and order directly: choose Gelato on the print screen, then **I have a Gelato API key**.
+
+Gelato then fetches the print file from the internet. Leporello's own upload service does that with nothing to set up. It keeps the file, with your photos in it, at an unguessable address and deletes it after 7 days.
+
+You can also run the service yourself. [relay/](relay) has it for Cloudflare Workers, and your copy only takes uploads with your password:
 
 ```sh
 cd relay
@@ -43,7 +47,7 @@ npx cf deploy --secrets-file secret.json
 rm secret.json
 ```
 
-Then open Settings in Leporello and enter your Gelato API key, the address the deploy printed and the password you chose.
+Then choose **Use my own server** in Leporello's settings and enter the address the deploy printed and your password.
 
 ## Install
 
@@ -60,6 +64,8 @@ The Windows and Mac files aren't signed by a paid developer account, so both sys
 
 - **Windows:** choose **More info**, then **Run anyway**.
 - **Mac:** open it once, then go to **System Settings › Privacy & Security** and choose **Open Anyway**.
+
+New versions install by themselves, on Windows, Mac and Linux. With the `.deb`, Leporello tells you when one is out and you install it. You can turn this off in the settings.
 
 On Linux you need a Vulkan graphics driver, and on x86-64 a processor from about 2013 or later.
 

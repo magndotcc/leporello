@@ -3,6 +3,8 @@ namespace leporello.gelato
 
 const PRODUCTS: str = "https://product.gelatoapis.com/v3"
 const ORDERS: str = "https://order.gelatoapis.com/v4"
+/// Holds print files for a week so Gelato can fetch them. Used unless someone sets up their own.
+pub const SHARED: str = "https://leporello.eickhoff.rocks"
 
 @derive(std.Json)
 pub struct Address {
@@ -250,9 +252,14 @@ pub fn read_quote(v: std.json.Value) -> Report fails { leporello.store.Refused }
 }
 
 priv fn upload(path: str, set: leporello.desk.Settings) -> str needs { std.sys.Process } fails { leporello.store.Refused } {
-    if set.relay.is_empty() { fail no("Gelato fetches the print file from the internet. Fill in the upload address in the settings.") }
-    let base = if set.relay.ends_with("/") { set.relay[..set.relay.len() - 1].clone() } else { set.relay.clone() }
-    let r = call(Call { method: "PUT", url: "$base/upload", headers: ["Authorization: Bearer ${set.relay_key}", "Content-Type: application/pdf"], file: path.clone() })?
+    let mine = set.uploads == "own"
+    if mine && set.relay.is_empty() { fail no("Fill in the address of your upload service, or use Leporello's.") }
+    let own = if mine { set.relay.clone() } else { SHARED }
+    let base = if own.ends_with("/") { own[..own.len() - 1].clone() } else { own.clone() }
+    let heads: Vec<str> = ["Content-Type: application/pdf"]
+    // A saved password belongs to the person's own service and goes nowhere else.
+    if mine && !set.relay_key.is_empty() { heads.push("Authorization: Bearer ${set.relay_key}") }
+    let r = call(Call { method: "PUT", url: "$base/upload", headers: heads, file: path.clone() })?
     let url = text(json(r, "The upload service")?, "url")
     if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1:") { fail no("The upload service gave no address for the file.") }
     url

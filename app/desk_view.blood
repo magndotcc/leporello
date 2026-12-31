@@ -74,6 +74,7 @@ priv fn home(mut v: ui.View<Msg>, s: State, l: Look) {
     v.scroll("home", ui.Box { h: .Fill }) { mut v =>
         v.col("in", ui.Box { gap: 16.0, pad: ui.Insets.xy(32.0, 24.0) }) { mut v =>
             note(mut v, s, l)
+            news(mut v, s, l)
             if !s.set.agents_asked && !s.agents.is_empty() { ask_agents(mut v, s, l) }
             if !s.recent.is_empty() {
                 words(mut v, "h1", s.t("Your projects", "Deine Projekte"), 20.0, ui.FACE_MEDIUM, l.text)
@@ -239,7 +240,7 @@ priv fn fact(mut v: ui.View<Msg>, i: u64, name: str, value: str, l: Look) {
 fn sheet_style(mut v: ui.View<Msg>, l: Look) -> ui.StyleId { v.style(ui.Style { bg: .Some(c(l.panel)), border_w: 1.0, border: .Some(c(l.line)), radius: 8.0, pad: ui.Insets.all(20.0) }) }
 
 /// The heading of a step, with its number in a circle.
-priv fn step(mut v: ui.View<Msg>, n: u64, title: str, l: Look) {
+fn step(mut v: ui.View<Msg>, n: u64, title: str, l: Look) {
     v.row_at("step", n, ui.Box { gap: 10.0, align: .Center }) { mut v =>
         let disc = v.style(ui.Style { bg: .Some(c(l.strong)), radius: 12.0 })
         let ink = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_MEDIUM), color: .Some(c(l.on_strong)) })
@@ -279,7 +280,7 @@ priv fn order(mut v: ui.View<Msg>, s: State, l: Look) {
                 words(mut v, "h", s.t("How do you want to print it?", "Wie möchtest du drucken?"), 20.0, ui.FACE_MEDIUM, l.text)
                 v.row("cards", ui.Box { gap: 12.0 }) { mut v =>
                     if s.made.cewe { way_card(mut v, s, l, 0, "CEWE", s.t("Upload two PDFs and pay on their website", "Zwei PDFs hochladen, dort bezahlen")) }
-                    way_card(mut v, s, l, 1, "Gelato", s.t("Order right here with your Gelato account", "Direkt hier bestellen, mit deinem Gelato-Konto"))
+                    way_card(mut v, s, l, 1, "Gelato", s.t("Sign in on their website, pay and get it sent", "Dort anmelden, bezahlen, liefern lassen"))
                     way_card(mut v, s, l, 2, s.t("Another printer", "Andere Druckerei"), s.t("One PDF to take anywhere or keep", "Ein PDF zum Mitnehmen oder Behalten"))
                 }
                 let st = sheet_style(mut v, l)
@@ -297,7 +298,7 @@ priv fn order(mut v: ui.View<Msg>, s: State, l: Look) {
                     else {
                         words(mut v, "ph", s.t("One PDF with every page", "Ein PDF mit allen Seiten"), 15.0, ui.FACE_MEDIUM, l.text)
                         words(mut v, "pt", s.t("It includes ${s.made.bleed.to_i64()} mm extra on every side, which printers cut off. Tell them so when you order.", "Es enthält ringsum ${s.made.bleed.to_i64()} mm Beschnitt, den Druckereien abschneiden. Sag das bei der Bestellung dazu."), 13.0, ui.FACE_REGULAR, l.quiet)
-                        button(mut v, "pdf", s.t("Save PDF", "PDF speichern"), .Hug, l, s.files.is_empty(), .Export("gelato"))
+                        button(mut v, "pdf", s.t("Save PDF", "PDF speichern"), .Hug, l, s.files.is_empty(), .Export("any"))
                         saved(mut v, s, l)
                     }
                     note(mut v, s, l)
@@ -322,6 +323,18 @@ priv fn saved(mut v: ui.View<Msg>, s: State, l: Look) {
     if s.files.is_empty() { return }
     for i in 0..s.files.len() { v.row_at("file", i, ui.Box {}) { mut v => words(mut v, "t", s.files[i], 13.0, ui.FACE_REGULAR, l.text) } }
     button(mut v, "show", s.t("Show in folder", "Im Ordner zeigen"), .Hug, l, false, .ShowFiles)
+}
+
+/// A new version: in place already, or on the website when only the system may install it.
+priv fn news(mut v: ui.View<Msg>, s: State, l: Look) {
+    if s.found.version.is_empty() { return }
+    let st = v.style(ui.Style { bg: .Some(c(l.panel)), border_w: 1.0, border: .Some(c(l.line)), radius: 6.0, pad: ui.Insets.xy(16.0, 12.0) })
+    v.row("news", ui.Box { gap: 12.0, align: .Center, style: st }) { mut v =>
+        let n = s.found.version.clone()
+        v.row("nt", ui.Box { w: .Fill }) { mut v => words(mut v, "t", if s.found.ready { s.t("Leporello $n is installed and starts the next time you open it.", "Leporello $n ist installiert und startet beim nächsten Öffnen.") } else { s.t("Leporello $n is out.", "Leporello $n ist da.") }, 13.0, ui.FACE_REGULAR, l.text) }
+        if s.found.ready { button(mut v, "go", s.t("Restart now", "Jetzt neu starten"), .Hug, l, true, .Restart) }
+        else { button(mut v, "go", s.t("Download it", "Herunterladen"), .Hug, l, true, .GetUpdate) }
+    }
 }
 
 /// Asked once, on the first start.
@@ -353,14 +366,95 @@ priv fn money(n: f64, currency: str, lang: str) -> str {
     if lang == "de" { "${cents / 100},$tail $currency" } else { "$currency ${cents / 100}.$tail" }
 }
 
+/// Two ways a print file can reach Gelato. For the first order and in the settings.
+priv fn uploads(mut v: ui.View<Msg>, s: State, l: Look) {
+    v.row("up", ui.Box { gap: 12.0 }) { mut v =>
+        pick_card(mut v, s, l, 0, "shared", s.t("Use Leporello's service", "Leporellos Dienst nutzen"), s.t("Nothing to set up. Recommended.", "Nichts einzurichten. Empfohlen."))
+        pick_card(mut v, s, l, 1, "own", s.t("Use my own server", "Eigenen Server nutzen"), s.t("For people who run their own. The guide is on GitHub.", "Für alle, die einen eigenen betreiben. Anleitung auf GitHub."))
+    }
+    if s.set.uploads == "own" {
+        form(mut v, s, l, 1, s.t("Address of your upload service", "Adresse deines Upload-Dienstes"), .Fill)
+        form(mut v, s, l, 2, if s.set.relay_key.is_empty() { s.t("Its password", "Sein Passwort") } else { s.t("Its password. One is saved; type here to replace it", "Sein Passwort. Eins ist gespeichert; hier eintippen ersetzt es") }, .Fill)
+    } else {
+        words(mut v, "upt", s.t("Gelato fetches your print file, with your photos in it, from the internet. Leporello's service keeps it at a hidden address and deletes it after 7 days.", "Gelato holt deine Druckdatei mit deinen Fotos aus dem Internet. Leporellos Dienst legt sie unter einer geheimen Adresse ab und löscht sie nach 7 Tagen."), 12.0, ui.FACE_REGULAR, l.quiet)
+    }
+}
+
+priv fn pick_card(mut v: ui.View<Msg>, s: State, l: Look, i: u64, to: str, name: str, about: str) {
+    let on = s.set.uploads == to
+    let st = v.style(ui.Style { bg: .Some(c(l.raised)), hover_bg: .Some(c(l.raised)), border_w: if on { 2.0 } else { 1.0 }, border: .Some(c(if on { BLUE } else { l.line })), hover_border: .Some(c(if on { BLUE } else { l.quiet })), radius: 8.0, pad: ui.Insets.all(14.0) })
+    v.col_at("pick", i, ui.Box { w: .Fill, h: .Fixed { pt: 76.0 }, gap: 6.0, style: st }) { mut v =>
+        v.on_click(.Uploads(to.clone()))
+        words(mut v, "n", name, 14.0, ui.FACE_MEDIUM, l.text)
+        words(mut v, "a", about, 12.0, ui.FACE_REGULAR, l.quiet)
+    }
+}
+
+/// What to pick in Gelato's catalog, in the words used there.
+priv fn catalog_name(p: leporello.Product) -> str {
+    match p.family {
+        .Book => if p.hard { "Photo books, Hardcover Photo Book" } else { "Photo books, Softcover Photo Book" }
+        .WallCalendar => "Calendars"
+        .DeskCalendar => "Calendars"
+        .Card => "Cards"
+        .Postcard => "Cards"
+        _ => "Wall art, Posters"
+    }
+}
+
+/// "8x11 inch (21 × 28 cm)": books are listed in inches at Gelato, the rest under our own name.
+priv fn catalog_size(p: leporello.Product, lang: str) -> str {
+    if p.family != .Book { return split_name(p.name(lang)).1 }
+    let bits = [x.clone() for x in p.paper.split("-mm-")]
+    let inches = if bits.len() == 2 { bits[1].replace("-inch", " inch") } else { p.paper.clone() }
+    "$inches (${(p.w / 10.0).to_i64()} × ${(p.h / 10.0).to_i64()} cm)"
+}
+
+/// The usual way: Leporello makes the file, and the rest happens on Gelato's website.
+priv fn at_gelato(mut v: ui.View<Msg>, s: State, l: Look) {
+    let ready = !s.files.is_empty()
+    step(mut v, 1, s.t("Continue on Gelato's website", "Auf der Gelato-Website weitermachen"), l)
+    words(mut v, "g1", s.t("Leporello saves your print file and opens Gelato in your browser. Sign in there, or make a free account.", "Leporello speichert deine Druckdatei und öffnet Gelato im Browser. Melde dich dort an oder erstelle ein kostenloses Konto."), 13.0, ui.FACE_REGULAR, l.quiet)
+    button(mut v, "finish", if ready { s.t("Open Gelato again", "Gelato nochmal öffnen") } else { s.t("Continue at Gelato", "Weiter zu Gelato") }, .Hug, l, !ready, if ready { .OpenGelato } else { .FinishAtGelato })
+    saved(mut v, s, l)
+    rule(mut v, "gr1", l)
+    step(mut v, 2, s.t("Pick the same product there", "Dort dasselbe Produkt wählen"), l)
+    words(mut v, "g2", s.t("Click New Order, then Add Product and Single Product. Choose:", "Klicke auf New Order, dann Add Product und Single Product. Wähle:"), 13.0, ui.FACE_REGULAR, l.quiet)
+    fact(mut v, 10, s.t("Product", "Produkt"), catalog_name(s.made), l)
+    fact(mut v, 11, s.t("Size", "Format"), catalog_size(s.made, s.set.lang), l)
+    if s.made.family == .Book && s.p.pages.len() > 2 { fact(mut v, 12, s.t("Pages", "Seiten"), "${s.p.pages.len() - 2}", l) }
+    rule(mut v, "gr2", l)
+    step(mut v, 3, s.t("Upload your file and order", "Datei hochladen und bestellen"), l)
+    words(mut v, "g3", s.t("Click the three dots next to Start Designing, choose Upload print file and pick the file from step 1. Look at the preview, type your address and pay.", "Klicke auf die drei Punkte neben Start Designing, wähle Upload print file und dann die Datei aus Schritt 1. Sieh dir die Vorschau an, gib deine Adresse ein und bezahle."), 13.0, ui.FACE_REGULAR, l.quiet)
+}
+
+/// For people with a Gelato API key: whose account prints, and how the file gets there.
+priv fn link(mut v: ui.View<Msg>, s: State, l: Look) {
+    step(mut v, 1, s.t("Your Gelato API key", "Dein Gelato-API-Schlüssel"), l)
+    words(mut v, "k", s.t("With a key, prices and orders work without leaving Leporello. It's in Gelato's dashboard under Developer. Orders are charged to that account.", "Mit einem Schlüssel gehen Preise und Bestellungen direkt in Leporello. Er steht im Gelato-Dashboard unter Developer. Abgerechnet wird über dieses Konto."), 13.0, ui.FACE_REGULAR, l.quiet)
+    button(mut v, "site", s.t("Open Gelato's website", "Gelato-Website öffnen"), .Hug, l, false, .OpenGelato)
+    form(mut v, s, l, 0, if s.set.gelato_key.is_empty() || !s.form[0].value.is_empty() { s.t("Gelato API key", "Gelato-API-Schlüssel") } else { s.t("Gelato API key. One is saved; type here to replace it", "Gelato-API-Schlüssel. Einer ist gespeichert; hier eintippen ersetzt ihn") }, .Fill)
+    rule(mut v, "lr", l)
+    step(mut v, 2, s.t("How should your print file get to Gelato?", "Wie soll deine Druckdatei zu Gelato kommen?"), l)
+    uploads(mut v, s, l)
+    v.row("lb", ui.Box { gap: 8.0 }) { mut v =>
+        button(mut v, "ok", s.t("Continue", "Weiter"), .Hug, l, true, .ConnectGelato)
+        button(mut v, "back", s.t("Cancel", "Abbrechen"), .Hug, l, false, .CloseGelato)
+        if !s.set.gelato_key.is_empty() { button(mut v, "forget", s.t("Remove the key", "Schlüssel entfernen"), .Hug, l, false, .ForgetGelato) }
+    }
+}
+
 /// Ordering at Gelato, one step after the other. Only the last button orders.
 priv fn gelato(mut v: ui.View<Msg>, s: State, l: Look) {
-    if s.set.gelato_key.is_empty() || s.set.relay.is_empty() {
-        words(mut v, "gt", s.t("Gelato prints this and sends it to you. It needs your Gelato key and an upload address first.", "Gelato druckt und schickt es dir. Dafür braucht es zuerst deinen Gelato-Schlüssel und eine Upload-Adresse."), 13.0, ui.FACE_REGULAR, l.quiet)
-        button(mut v, "gs", s.t("Open settings", "Einstellungen öffnen"), .Hug, l, true, .Go(.Settings))
+    if s.linking { link(mut v, s, l); return }
+    if s.set.gelato_key.is_empty() {
+        at_gelato(mut v, s, l)
+        rule(mut v, "gr3", l)
+        button(mut v, "key", s.t("I have a Gelato API key", "Ich habe einen Gelato-API-Schlüssel"), .Hug, l, false, .ChangeGelato)
         return
     }
     words(mut v, "gt", s.t("Gelato prints this and sends it to you. It charges the payment method in your Gelato account.", "Gelato druckt und schickt es dir. Abgebucht wird über die Zahlungsart in deinem Gelato-Konto."), 13.0, ui.FACE_REGULAR, l.quiet)
+    button(mut v, "change", s.t("Change account or upload service", "Konto oder Upload-Dienst ändern"), .Hug, l, false, .ChangeGelato)
     if s.placed { return }
     if s.choices.is_empty() {
         if s.job.is_empty() { button(mut v, "find", s.t("Look up papers again", "Papiere erneut suchen"), .Hug, l, false, .Ask("find")) }
@@ -377,7 +471,6 @@ priv fn gelato(mut v: ui.View<Msg>, s: State, l: Look) {
         v.row("a3", ui.Box { gap: 10.0 }) { mut v => form(mut v, s, l, 7, s.t("Postcode", "PLZ"), .Fixed { pt: 110.0 }); form(mut v, s, l, 8, s.t("Town", "Ort"), .Fill); form(mut v, s, l, 9, s.t("State (US, CA, AU)", "Staat (US, CA, AU)"), .Fixed { pt: 130.0 }); form(mut v, s, l, 10, s.t("Country", "Land"), .Fixed { pt: 80.0 }) }
         v.row("a4", ui.Box { gap: 10.0 }) { mut v => form(mut v, s, l, 11, s.t("Email", "E-Mail"), .Fill); form(mut v, s, l, 12, s.t("Phone", "Telefon"), .Fill) }
         if s.job.is_empty() && s.quote.shipping.is_empty() {
-            words(mut v, "up", s.t("The price check uploads the print file to your upload address, where Gelato picks it up.", "Für den Preis wird die Druckdatei zu deiner Upload-Adresse geladen, wo Gelato sie abholt."), 12.0, ui.FACE_REGULAR, l.quiet)
             button(mut v, "price", s.t("Get the price", "Preis abfragen"), .Hug, l, true, .Ask("price"))
         }
     }
@@ -421,16 +514,22 @@ priv fn settings(mut v: ui.View<Msg>, s: State, l: Look) {
             }
             v.col("orders", ui.Box { gap: 12.0, style: st }) { mut v =>
                 words(mut v, "h", s.t("Ordering at Gelato", "Bestellen bei Gelato"), 16.0, ui.FACE_MEDIUM, l.text)
-                words(mut v, "t", s.t("Your own Gelato account does the printing. Make an API key on dashboard.gelato.com under Developer. CEWE and PDFs work without any of this.", "Gedruckt wird über dein eigenes Gelato-Konto. Den API-Schlüssel gibt es auf dashboard.gelato.com unter Developer. CEWE und PDFs gehen auch ohne."), 13.0, ui.FACE_REGULAR, l.quiet)
+                words(mut v, "t", s.t("You don't need any of this to print. If you have a Gelato API key, Leporello can show prices and order without opening their website.", "Zum Drucken brauchst du das alles nicht. Mit einem Gelato-API-Schlüssel kann Leporello Preise zeigen und bestellen, ohne ihre Website zu öffnen."), 13.0, ui.FACE_REGULAR, l.quiet)
                 form(mut v, s, l, 0, if s.set.gelato_key.is_empty() { s.t("Gelato API key", "Gelato-API-Schlüssel") } else { s.t("Gelato API key. One is saved; type here to replace it", "Gelato-API-Schlüssel. Einer ist gespeichert; hier eintippen ersetzt ihn") }, .Fill)
-                form(mut v, s, l, 1, s.t("Upload address, where Gelato picks up the print file", "Upload-Adresse, wo Gelato die Druckdatei abholt"), .Fill)
-                form(mut v, s, l, 2, if s.set.relay_key.is_empty() { s.t("Upload password", "Upload-Passwort") } else { s.t("Upload password. One is saved; type here to replace it", "Upload-Passwort. Eins ist gespeichert; hier eintippen ersetzt es") }, .Fill)
+                uploads(mut v, s, l)
             }
             v.col("helpers", ui.Box { gap: 12.0, style: st }) { mut v =>
                 words(mut v, "h", s.t("Agents", "Agenten"), 16.0, ui.FACE_MEDIUM, l.text)
                 let who = std.text.join(s.agents, ", ")
                 words(mut v, "t", if s.agents.is_empty() { s.t("No agent was found on this computer.", "Auf diesem Computer wurde kein Agent gefunden.") } else { s.t("Found: $who. They can edit your projects, never order.", "Gefunden: $who. Sie können deine Projekte bearbeiten, nie bestellen.") }, 13.0, ui.FACE_REGULAR, l.quiet)
                 if !s.agents.is_empty() { button(mut v, "con", s.t("Add Leporello to them", "Leporello dort eintragen"), .Hug, l, false, .Connect) }
+            }
+            v.col("version", ui.Box { gap: 12.0, style: st }) { mut v =>
+                let n = leporello.agent.VERSION
+                words(mut v, "h", "Leporello $n", 16.0, ui.FACE_MEDIUM, l.text)
+                words(mut v, "t", s.t("New versions install by themselves. Your projects stay as they are.", "Neue Versionen installieren sich von selbst. Deine Projekte bleiben, wie sie sind."), 13.0, ui.FACE_REGULAR, l.quiet)
+                v.row("upd", ui.Box { gap: 6.0 }) { mut v => button(mut v, "on", s.t("Automatic", "Automatisch"), .Fixed { pt: 130.0 }, l, s.set.updates, if s.set.updates { .Tick } else { .Updates }); button(mut v, "off", s.t("Off", "Aus"), .Fixed { pt: 130.0 }, l, !s.set.updates, if s.set.updates { .Updates } else { .Tick }) }
+                news(mut v, s, l)
             }
             v.col("data", ui.Box { gap: 12.0, style: st }) { mut v =>
                 words(mut v, "h", s.t("Your projects", "Deine Projekte"), 16.0, ui.FACE_MEDIUM, l.text)

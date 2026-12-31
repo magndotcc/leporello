@@ -1,0 +1,176 @@
+/// Keeps an installed Leporello up to date. Runs in its own process, so the window never waits for it.
+/// The new version is downloaded, checked and tried out before it takes the old one's place.
+namespace leporello.update
+
+pub const PAGE: str = "https://github.com/magndotcc/leporello/releases/latest"
+const LIST: str = "https://github.com/magndotcc/leporello/releases/latest/download/update.json"
+const FILES: str = "https://github.com/magndotcc/leporello/releases/download/"
+
+/// Who can replace the program: Leporello itself, only the system's package manager, or nobody because it isn't installed.
+@derive(std.Eq, Copy)
+pub enum Way { Itself, Page, Never }
+
+@derive(std.Json)
+pub struct Found {
+    pub version: str = ""
+    /// Whether it is in place already. Otherwise the user gets it from the website.
+    pub ready: bool = false
+}
+
+@derive(std.Json)
+pub struct File { pub url: str = "", pub sha256: str = "" }
+@derive(std.Json)
+pub struct List { pub version: str = "", pub linux: File = File {}, pub mac: File = File {}, pub windows: File = File {} }
+
+pub fn report(home: str) -> str { std.path.join(home, "update.json") }
+
+/// The .app folder a Mac program sits in.
+pub fn bundle(me: str) -> str {
+    let tail = "/Contents/MacOS/leporello"
+    if me.ends_with(".app$tail") { me[..me.len() - tail.len()].clone() } else { "" }
+}
+
+pub fn way(me: str, user: str) -> Way needs { std.sys.Fs } {
+    match std.os.target() {
+        .MacOs => {
+            if bundle(me).is_empty() { .Never }
+            else if me.starts_with("/Volumes/") || me.contains("/AppTranslocation/") { .Page }
+            else { .Itself }
+        }
+        .Windows => { if std.sys.Fs.exists(std.path.join(std.path.parent(me) ?? "", "unins000.exe")) ?? false { .Itself } else { .Never } }
+        _ => {
+            if me == std.path.join(user, ".local/bin/leporello") { .Itself }
+            else if me == "/usr/bin/leporello" { .Page }
+            else { .Never }
+        }
+    }
+}
+
+/// Whether version `a` is later than `b`. Anything that isn't three numbers is never later.
+pub fn newer(a: str, b: str) -> bool {
+    let x = numbers(a)
+    let y = numbers(b)
+    if x.len() != 3 || y.len() != 3 { return false }
+    for i in 0..3 { if x[i] != y[i] { return x[i] > y[i] } }
+    false
+}
+
+priv fn numbers(s: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for bit in s.split(".") {
+        let n = std.text.parse_i64(bit) ?? -1
+        if n < 0 { return [] }
+        out.push(n)
+    }
+    out
+}
+
+/// Only files from Leporello's own releases, or from this computer when the updater is being tested.
+pub fn allowed(url: str, list: str) -> bool {
+    if url.contains("..") { return false }
+    if list == LIST { url.starts_with(FILES) } else { url.starts_with("http://127.0.0.1:") && list.starts_with("http://127.0.0.1:") }
+}
+
+priv fn no(why: str) -> leporello.store.Refused { leporello.store.Refused { why: why.clone() } }
+
+priv fn run(program: str, args: Vec<str>) -> str needs { std.sys.Process } fails { leporello.store.Refused } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    std.sys.timeout(mut cmd, 900_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => { fail no("$program can't run.") } }
+    if !(out.status is .Code { code: 0 }) { fail no("$program: ${out.stderr.trim()}") }
+    out.stdout.clone()
+}
+
+priv fn fetch(url: str, to: str) needs { std.sys.Process } fails { leporello.store.Refused } {
+    let kinds = if url.starts_with("https://") { "=https" } else { "=http" }
+    let _ = run("curl", ["--disable", "--silent", "--show-error", "--fail", "--location", "--proto", kinds.clone(), "--proto-redir", kinds, "--connect-timeout", "20", "--max-time", "800", "--output", to.clone(), "--url", url.clone()])?
+}
+
+/// The file's SHA-256, from the tool each system comes with.
+priv fn sum(path: str) -> str needs { std.sys.Process } fails { leporello.store.Refused } {
+    let said = match std.os.target() {
+        .MacOs => run("shasum", ["-a", "256", path.clone()])?
+        .Windows => run("certutil", ["-hashfile", path.clone(), "SHA256"])?
+        _ => run("sha256sum", [path.clone()])?
+    }
+    for word in said.replace("\r", "\n").replace("\n", " ").split(" ") { if word.len() == 64 { return word.lower() } }
+    fail no("The download couldn't be checked.")
+}
+
+/// The version a program says it is, which also shows that it runs here.
+priv fn says(program: str) -> str needs { std.sys.Process } fails { leporello.store.Refused } { run(program, ["--version"])?.trim().replace("leporello ", "") }
+
+priv fn swap(from: str, to: str) needs { std.sys.Fs } fails { leporello.store.Refused } {
+    std.sys.Fs.rename(from, to) catch { std.sys.IoError { .. } => { fail no("Can't replace $to.") } }
+}
+
+priv fn install(me: str, file: str, dir: str, version: str) needs { std.sys.Fs, std.sys.Process } fails { leporello.store.Refused } {
+    match std.os.target() {
+        .MacOs => {
+            let app = bundle(me)
+            let disk = std.path.join(dir, "disk")
+            let next = "$app.new"
+            let old = "$app.old"
+            std.sys.Fs.remove_tree(next) ?? ()
+            std.sys.Fs.remove_tree(old) ?? ()
+            let _ = run("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", disk.clone(), file.clone()])?
+            let copied = try run("ditto", [std.path.join(disk, "Leporello.app"), next.clone()])
+            let _ = try run("hdiutil", ["detach", "-force", disk.clone()])
+            let fine = try {
+                let _ = match move copied { .Ok(x) => x, .Err(e) => fail e }
+                let _ = run("codesign", ["--verify", "--deep", "--strict", next.clone()])?
+                if says("$next/Contents/MacOS/leporello")? != version { fail no("The new version is a different one.") }
+            }
+            if fine is .Err(e) { std.sys.Fs.remove_tree(next) ?? (); fail no(e.why) }
+            swap(app, old)?
+            swap(next, app) catch { leporello.store.Refused { why } => { std.sys.Fs.rename(old, app) ?? (); fail no(why) } }
+            std.sys.Fs.remove_tree(old) ?? ()
+        }
+        .Windows => {
+            // The installer moves running programs aside, so nothing has to be closed.
+            let folder = std.path.parent(me) ?? ""
+            let _ = run(file, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$folder"])?
+            if says(std.path.join(folder, "leporello.exe"))? != version { fail no("The new version didn't arrive.") }
+        }
+        _ => {
+            let _ = run("tar", ["xzf", file.clone(), "-C", dir.clone()])?
+            let next = "$me.new"
+            let _ = run("install", ["-m", "755", std.path.join(dir, "leporello-$version/leporello"), next.clone()])?
+            let same = try says(next)
+            let fine = if same is .Ok(v) { v == version } else { false }
+            if !fine { std.sys.Fs.remove(next) ?? (); fail no("The new version doesn't run here.") }
+            swap(next, me)?
+            let _ = try run("systemctl", ["--user", "try-restart", "leporello.service"])
+        }
+    }
+}
+
+/// Looks for a later version than `mine` and puts it in place. `list` is another address only in tests.
+pub fn work(home: str, user: str, me: str, mine: str, list: str) -> Found needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { leporello.store.Refused } {
+    let how = way(me, user)
+    if how == .Never { return Found {} }
+    let from = if list.is_empty() { LIST } else { list.clone() }
+    let dir = std.path.join(home, "update-${std.sys.Clock.wall().ns / 1_000_000}")
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { fail no("Can't write to $home.") } }
+    let out = try {
+        let paper = std.path.join(dir, "list.json")
+        fetch(from, paper)?
+        let text = std.sys.Fs.read_text(paper) catch { _ => { fail no("The list of versions can't be read.") } }
+        let l = std.json.decode<List>(text) catch { _ => { fail no("The list of versions can't be read.") } }
+        if !newer(l.version, mine) { Found {} } else if how == .Page { Found { version: l.version.clone() } } else {
+            let f = match std.os.target() { .MacOs => l.mac.clone(), .Windows => l.windows.clone(), _ => l.linux.clone() }
+            if !allowed(f.url, from) { fail no("The new version is somewhere it shouldn't be.") }
+            let file = std.path.join(dir, match std.os.target() { .MacOs => "new.dmg", .Windows => "new.exe", _ => "new.tar.gz" })
+            fetch(f.url, file)?
+            if f.sha256.len() != 64 || sum(file)? != f.sha256.lower() { fail no("The download is damaged.") }
+            // When it can't be put in place, the user can still get it by hand.
+            let placed = try install(me, file, dir, l.version)
+            Found { version: l.version.clone(), ready: placed.is_ok() }
+        }
+    }
+    std.sys.Fs.remove_tree(dir) ?? ()
+    match move out { .Ok(f) => f, .Err(e) => fail e }
+}

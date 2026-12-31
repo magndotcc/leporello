@@ -15,11 +15,28 @@ pub struct Cover {
     pub wrap: f64
 }
 
-/// Our own estimate, for previews and for CEWE. Gelato's sizes come from its API when ordering.
+/// Our own estimate, for previews, CEWE and other printers.
 pub fn cover(p: leporello.Product, inner: u64) -> Cover {
     let wrap = if p.hard { 15.0 } else { p.bleed }
     let spine = p.spine(inner)
     Cover { w: 2.0 * wrap + 2.0 * p.w + spine, h: 2.0 * wrap + p.h, back_x: wrap, front_x: wrap + p.w + spine, top: wrap, spine_x: wrap + p.w, spine_w: spine, wrap }
+}
+
+/// The cover sheet Gelato's website expects. Measured on Gelato's sheets for books of 28, 100 and 200 pages.
+/// Orders made inside Leporello ask Gelato's API instead.
+pub fn gelato_cover(p: leporello.Product, inner: u64) -> Cover {
+    let n = inner.to_f64()
+    if p.family != .Book || !p.hard {
+        let spine = if p.family == .Book { n * 0.078 + 0.53 } else { 0.0 }
+        return Cover { w: 2.0 * p.bleed + 2.0 * p.w + spine, h: 2.0 * p.bleed + p.h, back_x: p.bleed, front_x: p.bleed + p.w + spine, top: p.bleed, spine_x: p.bleed + p.w, spine_w: spine, wrap: p.bleed }
+    }
+    let spine = std.f64.floor(n * 0.078 + 4.0)
+    // Gelato's 28 cm square is 11 inches, a little less than 280 mm.
+    let side = if p.w == 280.0 && p.h == 280.0 { 279.4 } else { p.w }
+    let tall = if p.w == 280.0 && p.h == 280.0 { 279.4 } else { p.h }
+    let w = 2.0 * (side + 26.0) + spine
+    let h = tall + 46.0
+    Cover { w, h, back_x: 20.0, front_x: w - 20.0 - p.w, top: (h - p.h) / 2.0, spine_x: side + 26.0, spine_w: spine, wrap: 23.0 }
 }
 
 /// Pictures that reach the edge of the page have to reach the edge of the wrap too.
