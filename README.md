@@ -36,16 +36,38 @@ Gelato fetches print files from a web address, so you need a small upload servic
 
 ```sh
 cd relay
-npx wrangler r2 bucket create leporello-relay
-npx wrangler secret put UPLOAD_KEY
-npx wrangler deploy
+npm install
+npx cf auth login
+echo '{"UPLOAD_KEY":"a long password you make up"}' > secret.json
+npx cf deploy --secrets-file secret.json
+rm secret.json
 ```
 
-Then open Settings in Leporello and enter your Gelato API key, the address `wrangler` printed and the password you chose.
+Then open Settings in Leporello and enter your Gelato API key, the address the deploy printed and the password you chose.
 
 ## Install
 
-Linux on x86-64, with [Blood](https://github.com/anomalyco/blood) 0.0.23 and the development files of Wayland, xkbcommon, xcb, HarfBuzz, Fontconfig and FreeType:
+Download from [Releases](https://github.com/magndotcc/leporello/releases/latest):
+
+| System | File |
+| --- | --- |
+| Windows 10 or 11 | `Leporello-…-windows-setup.exe` |
+| macOS 15 or newer, Apple silicon | `Leporello-…-mac-arm64.dmg` |
+| Debian 12, Ubuntu 22.04 or newer | `leporello_…_amd64.deb` |
+| Other Linux on x86-64 | `leporello-…-linux-x86_64.tar.gz`, unpack and run `./setup.sh` |
+
+The Windows and Mac files aren't signed by a paid developer account, so both systems warn you the first time:
+
+- **Windows:** choose **More info**, then **Run anyway**.
+- **Mac:** open it once, then go to **System Settings › Privacy & Security** and choose **Open Anyway**.
+
+On Linux you need a Vulkan graphics driver, and on x86-64 a processor from about 2013 or later.
+
+Linux is tested by hand. Windows and Mac are built and tested automatically, which includes drawing every screen, but nobody has used them by hand yet.
+
+### Build it yourself
+
+On Linux, with [Blood](https://github.com/anomalyco/blood) 0.0.23, Clang 19 and the development files of Wayland, xkbcommon, xcb, HarfBuzz, Fontconfig and FreeType:
 
 ```sh
 git clone https://github.com/magndotcc/leporello
@@ -53,9 +75,7 @@ cd leporello
 ./install.sh
 ```
 
-`./install.sh --remove` takes it off again and keeps your projects.
-
-**macOS and Windows are untested.** The code has parts for both, but nobody has built or run it there.
+`./install.sh --remove` takes it off again and keeps your projects. For the other systems, see [the release build](.github/workflows/release.yml).
 
 ## Agents
 

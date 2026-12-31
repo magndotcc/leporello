@@ -31,6 +31,8 @@ ids = [p["id"] for p in json.loads(run("list_products"))["products"]] if "produc
 calendar = next(i for i in ids if "wall" in i or "calendar" in i)
 run("create_project", "--product", "book-square-20", "--title", "Sommer", "--paths", str(photos))
 run("create_project", "--product", calendar, "--title", "Kalender", "--paths", str(photos))
+placed = sum(json.dumps(json.loads(run("get_project", "--project", "sommer", "--page", str(n)))).count('"Photo"') for n in range(1, 33))
+assert placed >= 10, f"only {placed} of 12 photos were placed"
 files = json.loads(run("export_pdf", "--project", "sommer", "--printer", "cewe", "--dir", str(out / "pdf")))["files"]
 assert len(files) == 2 and all(pathlib.Path(f).read_bytes()[:5] == b"%PDF-" for f in files), files
 run("preview_page", "--project", "sommer", "--page", "2", "--out", str(out / "page.png"))

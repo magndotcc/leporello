@@ -7,4 +7,4 @@
 - **Sideways scrolling on Linux**, and a mark on touchpad scrolling so it can be told from wheel notches.
 - **`ui/doc/contract.blood`**: `text` and `rev` are public. The checker refused reads of them from other packages.
 
-The Windows change has never been compiled or run.
+The Windows change is compiled and its tests run on every release, but no one has tried the buttons by hand.

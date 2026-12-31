@@ -68,3 +68,8 @@ test "calendar photos go to the month they were taken in" {
     draft(mut p, product)
     assert p.pages[5].items[0].photo == 2
 }
+
+test "photos without a date are only dropped when they are true copies" {
+    let all = [shot(1, 0, 255, 50.0), shot(2, 0, 255, 51.0), shot(3, 0, 254, 50.0), shot(4, 0, 255, 50.0)]
+    assert choose(all.to_vec()).len() == 3
+}

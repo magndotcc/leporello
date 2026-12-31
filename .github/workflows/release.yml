@@ -104,9 +104,10 @@ jobs:
     runs-on: ubuntu-latest
     permissions: { contents: write }
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { path: in }
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: |
           mkdir out && cp in/linux/* in/mac/* in/windows/* out/ && cd out && sha256sum * > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --title "Leporello ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --title "Leporello ${GITHUB_REF_NAME#v}" --notes-file ../packaging/notes.md

@@ -3,7 +3,7 @@
 Photo book and calendar editor in Blood. One program is the app, the command line, the MCP server and the background service.
 
 ```sh
-cd app && blood check && blood test        # 41 tests
+cd app && blood check && blood test        # 42 tests
 cd app && blood build -o ../build/leporello
 node --test relay/worker.test.mjs
 ```

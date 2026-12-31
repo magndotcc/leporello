@@ -100,8 +100,11 @@ pub fn choose(photos: Vec<leporello.Photo>) -> Vec<leporello.Photo> {
         // Compare with the last few only: a similar view days later is a different memory.
         let from = if once.len() > 4 { once.len() - 4 } else { 0 }
         for i in from..once.len() {
-            let near = p.taken == 0 || once[i].taken == 0 || p.taken - once[i].taken <= 20
-            if !same && near && leporello.photo.apart(once[i].look, p.look) <= 6 {
+            // Without a date only a true copy counts: dropping a different photo is worse than showing one twice.
+            let undated = p.taken == 0 || once[i].taken == 0
+            let copy = once[i].look == p.look && once[i].sharp == p.sharp && once[i].w == p.w && once[i].h == p.h
+            let burst = !undated && p.taken - once[i].taken <= 20 && leporello.photo.apart(once[i].look, p.look) <= 6
+            if !same && (burst || (undated && copy)) {
                 same = true
                 if p.sharp > once[i].sharp { once[i] = p.clone() }
             }
