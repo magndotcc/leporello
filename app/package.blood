@@ -3,6 +3,8 @@ Package {
     version: "0.1.0"
     entry: "leporello.main"
     deps: [
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
         Dep { name: "image", source: .Blood }
         Dep { name: "xml", source: .Blood }
         Dep { name: "svg", source: .Blood }
@@ -10,9 +12,8 @@ Package {
         Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
     ]
-    grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-    ]
+    ffi: .Some { value: Ffi {
+        // The window toolkit's own host functions, plus the callback it relays resizes through.
+        symbols: ["blood_ui_*"]
+    } }
 }

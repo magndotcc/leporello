@@ -1,0 +1,105 @@
+/// Opens the window and keeps it going.
+namespace leporello.desk
+
+const TITLE: str = "Leporello"
+
+priv fn shell(s: State, mut sh: ui.app.Shell<ui.app.Main, Msg>) {
+    let spec = ui.app.WindowSpec.standard(1240.0, 820.0)
+    spec.theme = if s.set.dark { .Dark } else { .Light }
+    sh.window_with(ui.app.MAIN, TITLE, spec)
+    sh.every("look", std.time.seconds(1), .Tick)
+}
+
+/// One turn of the loop, then one picture if any is missing. Pictures arrive one at a time so the window stays responsive.
+priv fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let on = r.next(mut s, { s, mut sh => shell(s, mut sh) }, { _, s, mut v => draw(s, mut v) }, { mut s, move m, mut c => update(mut s, move m, mut c) })
+    if !on { return false }
+    if r.window(ui.app.MAIN) is .Some(info) {
+        if info.w != s.wide || info.h != s.tall { s.wide = info.w; s.tall = info.h; r.invalidate(ui.app.MAIN) }
+        let more = false
+        r.with_window(ui.app.MAIN, { mut w => more = s.paint_next(mut w, info) })
+        if more { r.invalidate(ui.app.MAIN); r.wake_now() }
+    }
+    true
+}
+
+pub fn run(home: str, user: str, year: i64, move fonts: leporello.font.Fonts) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env } {
+    {
+        let s = open(home, user, year, move fonts)
+        let r = ui.app.Runner.open<ui.app.Main, Msg>()
+        defer r.close()
+        let seen = false
+        while turn(mut r, mut s) {
+            if r.is_open(ui.app.MAIN) { seen = true }
+            if !seen && r.open_error_count() > 0 { return 2 }
+        }
+        0
+    }
+}
+
+/// Draws every screen into PNG files without opening a window. For development and the README.
+pub fn screens(home: str, user: str, year: i64, move fonts: leporello.font.Fonts, dir: str) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } {
+    {
+        let s = open(home, user, year, move fonts)
+        let r = ui.app.Runner.open_headless<ui.app.Main, Msg>(.Retina2x)
+        defer r.close()
+        let ok = true
+        shoot(mut r, mut s, std.path.join(dir, "home.png"), mut ok)
+        s.set.dark = true
+        s.set.lang = "de"
+        shoot(mut r, mut s, std.path.join(dir, "home-dark.png"), mut ok)
+        s.set.dark = false
+        s.set.lang = "en"
+        let names: Vec<str> = []
+        for e in s.recent { names.push(e.name.clone()) }
+        for n in names {
+            s.open_project(n)
+            if s.p.pages.len() > 1 { s.page = 1 }
+            shoot(mut r, mut s, std.path.join(dir, "edit-$n.png"), mut ok)
+            let photo = first(s, s.page, .Photo)
+            s.pick(photo)
+            shoot(mut r, mut s, std.path.join(dir, "photo-$n.png"), mut ok)
+            s.pick(0)
+            let text = first(s, 0, .Text)
+            if text != 0 { s.page = 0; s.pick(text) }
+            shoot(mut r, mut s, std.path.join(dir, "text-$n.png"), mut ok)
+            s.pick(0)
+            s.screen = .Order
+            shoot(mut r, mut s, std.path.join(dir, "order-$n.png"), mut ok)
+        }
+        s.product = 1
+        s.screen = .New
+        s.start_folder()
+        shoot(mut r, mut s, std.path.join(dir, "new-book.png"), mut ok)
+        for i in 0..leporello.products().len() { if leporello.products()[i].family == .WallCalendar { s.product = i } }
+        shoot(mut r, mut s, std.path.join(dir, "new-calendar.png"), mut ok)
+        s.screen = .Settings
+        shoot(mut r, mut s, std.path.join(dir, "settings.png"), mut ok)
+        if !ok { std.sys.Stdio.eprintln("Not every screen could be drawn. This needs a graphics driver."); return 1 }
+        0
+    }
+}
+
+priv fn shoot(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State, path: str, mut ok: bool) needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env } {
+    r.invalidate_all()
+    // Enough turns for every thumbnail and strip picture, then two more to present them.
+    let quiet: u64 = 0
+    let n: u64 = 0
+    while quiet < 3 && n < 400 {
+        r.wake_now()
+        if !turn(mut r, mut s) { ok = false; return }
+        n += 1
+        let more = false
+        if r.window(ui.app.MAIN) is .Some(info) { r.with_window(ui.app.MAIN, { mut w => more = s.paint_next(mut w, info) }) }
+        r.invalidate_all()
+        quiet = if more { 0 } else { quiet + 1 }
+    }
+    let done = false
+    r.with_window(ui.app.MAIN, { mut w => done = w.screenshot(path) })
+    if !done { ok = false }
+}
+
+priv fn first(s: State, page: u64, kind: leporello.Kind) -> u64 {
+    for it in s.p.pages[page].items { if it.kind == kind { return it.id } }
+    0
+}

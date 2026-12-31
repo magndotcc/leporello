@@ -165,7 +165,7 @@ priv fn look(mut it: leporello.Item, a: Args, p: leporello.Project) fails { lepo
 
 pub struct Found { pub added: u64 = 0, pub skipped: Vec<str> = [] }
 
-priv fn is_photo(name: str) -> bool {
+pub fn is_photo(name: str) -> bool {
     for e in [".jpg", ".jpeg", ".png", ".webp", ".JPG", ".JPEG", ".PNG", ".WEBP"] { if name.ends_with(e) { return true } }
     false
 }
