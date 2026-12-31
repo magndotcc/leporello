@@ -1,0 +1,60 @@
+/// German for what goes wrong. Operations answer in English, which agents read; the window shows this.
+namespace leporello.words
+
+pub fn german(why: str) -> str {
+    let whole = match why {
+        "Gelato doesn't print this format. You can save the PDF and print it elsewhere." => "Gelato druckt dieses Format nicht. Du kannst das PDF speichern und woanders drucken lassen."
+        "Fill in the address of your upload service, or use Leporello's." => "Trag die Adresse deines Upload-Dienstes ein oder nutze den von Leporello."
+        "Fill in your Gelato API key in the settings first." => "Trag zuerst deinen Gelato-API-Schlüssel ein."
+        "Gelato can't deliver this to that address in one parcel." => "Gelato kann das nicht in einem Paket an diese Adresse schicken."
+        "Gelato didn't confirm the draft. Look on its website before trying again." => "Gelato hat den Entwurf nicht bestätigt. Schau auf der Gelato-Website nach, bevor du es nochmal versuchst."
+        "Gelato didn't confirm the order. Look on its website before trying again." => "Gelato hat die Bestellung nicht bestätigt. Schau auf der Gelato-Website nach, bevor du es nochmal versuchst."
+        "Gelato gave no price." => "Gelato hat keinen Preis genannt."
+        "Gelato gave no price for this." => "Gelato hat dafür keinen Preis genannt."
+        "Gelato's cover measurements don't fit this book. Please save the PDF and order on Gelato's website." => "Gelatos Umschlagmaße passen nicht zu diesem Buch. Speichere das PDF und bestelle auf der Gelato-Website."
+        "Leporello needs the program curl to reach the internet." => "Leporello braucht das Programm curl, um ins Internet zu kommen."
+        "The upload service gave no address for the file." => "Der Upload-Dienst hat keine Adresse für die Datei genannt."
+        "The upload service refused the key. Check it in the settings." => "Der Upload-Dienst hat das Passwort abgelehnt. Prüf es in den Einstellungen."
+        "The upload service: Too many uploads. Try again in a minute." => "Beim Upload-Dienst ist gerade viel los. Versuch es in einer Minute nochmal."
+        "The upload service: The upload service is full right now. Try again tomorrow." => "Der Upload-Dienst ist gerade voll. Versuch es morgen nochmal."
+        "The upload service: The file is over 100 MB." => "Die Druckdatei ist größer als 100 MB und damit zu groß für den Upload-Dienst."
+        "Gelato refused the key. Check it in the settings." => "Gelato hat den Schlüssel abgelehnt. Prüf ihn in den Einstellungen."
+        "CEWE only takes PDFs for photo books." => "CEWE nimmt PDFs nur für Fotobücher."
+        "CEWE photo books end in .mcf or .mcfx." => "CEWE-Fotobücher enden auf .mcf oder .mcfx."
+        "Only CEWE photo books can be opened, not its calendars or posters." => "Von CEWE lassen sich nur Fotobücher öffnen, keine Kalender oder Poster."
+        "There are no pages in this CEWE file." => "In dieser CEWE-Datei sind keine Seiten."
+        "There is no album in this CEWE file." => "In dieser CEWE-Datei ist kein Album."
+        "This CEWE file can't be read." => "Diese CEWE-Datei lässt sich nicht lesen."
+        "This CEWE file doesn't say how large its pages are." => "In dieser CEWE-Datei fehlt die Seitengröße."
+        "This CEWE file is damaged." => "Diese CEWE-Datei ist beschädigt."
+        "The book has no pages yet." => "Das Buch hat noch keine Seiten."
+        "Covers can't be duplicated." => "Umschlagseiten lassen sich nicht verdoppeln."
+        "Covers can't be removed." => "Umschlagseiten lassen sich nicht entfernen."
+        "Only photo books can change their number of pages." => "Nur bei Fotobüchern lässt sich die Seitenzahl ändern."
+        "A page takes 1 to 9 photos." => "Auf eine Seite passen 1 bis 9 Fotos."
+        "A family planner has room for up to 8 people." => "Im Familienplaner ist Platz für höchstens 8 Personen."
+        "The preview is too large." => "Die Vorschau ist zu groß."
+        _ => ""
+    }
+    if !whole.is_empty() { return whole }
+    let starts = [
+        ("Gelato doesn't send this format to ", " right now. You can save the PDF and print it elsewhere.", "Gelato verschickt dieses Format gerade nicht nach ", ". Du kannst das PDF speichern und woanders drucken lassen.")
+        ("Gelato answered with error ", ".", "Gelato antwortet mit Fehler ", ".")
+        ("The upload service answered with error ", ".", "Der Upload-Dienst antwortet mit Fehler ", ".")
+        ("The upload service: That's ", " uploads today. Try again tomorrow.", "Das waren heute schon ", " Uploads. Versuch es morgen nochmal.")
+        ("The upload service: ", "", "Der Upload-Dienst: ", "")
+        ("No connection: ", "", "Keine Verbindung: ", "")
+        ("Can't create the folder ", ".", "Dieser Ordner lässt sich nicht anlegen: ", "")
+        ("Can't open ", ".", "Lässt sich nicht öffnen: ", "")
+        ("Can't write ", ".", "Lässt sich nicht speichern: ", "")
+        ("This book has at most ", " pages.", "Dieses Buch hat höchstens ", " Seiten.")
+        ("", " can't be opened any more.", "Lässt sich nicht mehr öffnen: ", "")
+        ("", " can't be opened.", "Lässt sich nicht öffnen: ", "")
+        ("", " is damaged.", "Beschädigt: ", "")
+        ("", " isn't a JPEG, PNG or WebP photo.", "Kein Foto in JPEG, PNG oder WebP: ", "")
+    ]
+    for s in starts {
+        if why.len() > s.0.len() + s.1.len() && why.starts_with(s.0) && why.ends_with(s.1) { return "${s.2}${why[s.0.len()..why.len() - s.1.len()]}${s.3}" }
+    }
+    why.clone()
+}

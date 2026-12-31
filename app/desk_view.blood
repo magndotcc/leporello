@@ -294,7 +294,7 @@ priv fn order(mut v: ui.View<Msg>, s: State, l: Look) {
                 words(mut v, "h", s.t("How do you want to print it?", "Wie möchtest du drucken?"), 20.0, ui.FACE_MEDIUM, l.text)
                 v.row("cards", ui.Box { gap: 12.0 }) { mut v =>
                     if s.made.cewe { way_card(mut v, s, l, 0, "CEWE", s.t("Upload two PDFs and pay on their website", "Zwei PDFs hochladen, dort bezahlen")) }
-                    way_card(mut v, s, l, 1, "Gelato", s.t("Sign in on their website, pay and get it sent", "Dort anmelden, bezahlen, liefern lassen"))
+                    if !s.made.catalog.is_empty() { way_card(mut v, s, l, 1, "Gelato", s.t("Sign in on their website, pay and get it sent", "Dort anmelden, bezahlen, liefern lassen")) }
                     way_card(mut v, s, l, 2, s.t("Another printer", "Andere Druckerei"), s.t("One PDF to take anywhere or keep", "Ein PDF zum Mitnehmen oder Behalten"))
                 }
                 let st = sheet_style(mut v, l)
@@ -404,15 +404,14 @@ priv fn pick_card(mut v: ui.View<Msg>, s: State, l: Look, i: u64, to: str, name:
     }
 }
 
-/// What to pick in Gelato's catalog, in the words used there.
-priv fn catalog_name(p: leporello.Product) -> str {
+/// What to look for in Gelato's catalog, as it's called there.
+priv fn catalog_name(p: leporello.Product, de: bool) -> str {
     match p.family {
-        .Book => if p.hard { "Photo books, Hardcover Photo Book" } else { "Photo books, Softcover Photo Book" }
-        .WallCalendar => "Calendars"
-        .DeskCalendar => "Calendars"
-        .Card => "Cards"
-        .Postcard => "Cards"
-        _ => "Wall art, Posters"
+        .Book => if p.hard { if de { "Hardcover-Fotobuch" } else { "Hardcover photo book" } } else { if de { "Softcover-Fotobuch" } else { "Softcover photo book" } }
+        .WallCalendar => if de { "Wandkalender (EU & Rest der Welt), mit Drahtaufhänger" } else { "Wall Calendars (EU & Rest of World), binding with wire hanger" }
+        .Card => if de { "Klappkarte" } else { "Folded card" }
+        .Postcard => if de { "Postkarte" } else { "Postcard" }
+        _ => "Poster"
     }
 }
 
@@ -433,8 +432,8 @@ priv fn at_gelato(mut v: ui.View<Msg>, s: State, l: Look) {
     saved(mut v, s, l)
     rule(mut v, "gr1", l)
     step(mut v, 2, s.t("Pick the same product there", "Dort dasselbe Produkt wählen"), l)
-    words(mut v, "g2", s.t("Click New Order, then Add Product and Single Product. Choose:", "Klicke auf New Order, dann Add Product und Single Product. Wähle:"), 13.0, ui.FACE_REGULAR, l.quiet)
-    fact(mut v, 10, s.t("Product", "Produkt"), catalog_name(s.made), l)
+    words(mut v, "g2", s.t("Find this product in the catalog there, or start a new order and add it:", "Such dort im Katalog nach diesem Produkt, oder lege eine neue Bestellung an und füge es hinzu:"), 13.0, ui.FACE_REGULAR, l.quiet)
+    fact(mut v, 10, s.t("Product", "Produkt"), catalog_name(s.made, s.set.lang == "de"), l)
     fact(mut v, 11, s.t("Size", "Format"), catalog_size(s.made, s.set.lang), l)
     if s.made.family == .Book && s.p.pages.len() > 2 { fact(mut v, 12, s.t("Pages", "Seiten"), "${s.p.pages.len() - 2}", l) }
     rule(mut v, "gr2", l)

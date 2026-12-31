@@ -22,21 +22,26 @@ pub fn cover(p: leporello.Product, inner: u64) -> Cover {
     Cover { w: 2.0 * wrap + 2.0 * p.w + spine, h: 2.0 * wrap + p.h, back_x: wrap, front_x: wrap + p.w + spine, top: wrap, spine_x: wrap + p.w, spine_w: spine, wrap }
 }
 
-/// The cover sheet Gelato's website expects. Measured on Gelato's sheets for books of 28, 100 and 200 pages.
+/// Gelato's hardcover spine in millimetres, for every number of pages it prints (28 to 200).
+priv fn gelato_spine(inner: u64) -> f64 {
+    let w = 6.0
+    let steps: Vec<(u64, f64)> = [(60, 9.0), (80, 11.0), (102, 13.0), (116, 14.0), (132, 15.0), (146, 16.0), (162, 17.0), (176, 18.0), (192, 19.0)]
+    for s in steps { if inner >= s.0 { w = s.1 } }
+    w
+}
+
+/// The cover sheet Gelato expects, the same as its API reports.
 /// Orders made inside Leporello ask Gelato's API instead.
 pub fn gelato_cover(p: leporello.Product, inner: u64) -> Cover {
     let n = inner.to_f64()
     if p.family != .Book || !p.hard {
-        let spine = if p.family == .Book { n * 0.078 + 0.53 } else { 0.0 }
+        let spine = if p.family == .Book { n * 0.0775 + 0.55 } else { 0.0 }
         return Cover { w: 2.0 * p.bleed + 2.0 * p.w + spine, h: 2.0 * p.bleed + p.h, back_x: p.bleed, front_x: p.bleed + p.w + spine, top: p.bleed, spine_x: p.bleed + p.w, spine_w: spine, wrap: p.bleed }
     }
-    let spine = std.f64.floor(n * 0.078 + 4.0)
-    // Gelato's 28 cm square is 11 inches, a little less than 280 mm.
-    let side = if p.w == 280.0 && p.h == 280.0 { 279.4 } else { p.w }
-    let tall = if p.w == 280.0 && p.h == 280.0 { 279.4 } else { p.h }
-    let w = 2.0 * (side + 26.0) + spine
-    let h = tall + 46.0
-    Cover { w, h, back_x: 20.0, front_x: w - 20.0 - p.w, top: (h - p.h) / 2.0, spine_x: side + 26.0, spine_w: spine, wrap: 23.0 }
+    let spine = gelato_spine(inner)
+    let w = 2.0 * (p.w + 26.0) + spine
+    let h = p.h + 46.0
+    Cover { w, h, back_x: 20.0, front_x: w - 20.0 - p.w, top: (h - p.h) / 2.0, spine_x: p.w + 26.0, spine_w: spine, wrap: 23.0 }
 }
 
 /// Pictures that reach the edge of the page have to reach the edge of the wrap too.
@@ -119,6 +124,13 @@ pub fn single(p: leporello.Project, product: leporello.Product, fonts: leporello
         for i in 1..p.pages.len() - 1 { out.push(page_sheet(p, i, product, fonts)) }
         out.push(blank(product))
     } else { for i in 0..p.pages.len() { out.push(page_sheet(p, i, product, fonts)) } }
+    out
+}
+
+/// The file for Gelato, which wants a blank page at the end of a calendar.
+pub fn gelato(p: leporello.Project, product: leporello.Product, fonts: leporello.font.Fonts, c: Cover) -> Vec<leporello.pdf.Sheet> {
+    let out = single(p, product, fonts, c)
+    if product.family == .WallCalendar { out.push(blank(product)) }
     out
 }
 

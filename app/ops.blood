@@ -333,7 +333,8 @@ pub fn export(name: str, p: leporello.Project, printer: str, dir: str, fonts: le
         save(std.path.join(dir, "$name-cover.pdf"), [leporello.export.cover_sheet(p, product, fonts, cover)], p, fonts, mut out)?
         save(std.path.join(dir, "$name-pages.pdf"), leporello.export.inner(p, product, fonts), p, fonts, mut out)?
     } else if printer == "gelato" {
-        save(std.path.join(dir, "$name-gelato.pdf"), leporello.export.single(p, product, fonts, leporello.export.gelato_cover(product, count)), p, fonts, mut out)?
+        if product.catalog.is_empty() { fail no("Gelato doesn't print this format. You can save the PDF and print it elsewhere.") }
+        save(std.path.join(dir, "$name-gelato.pdf"), leporello.export.gelato(p, product, fonts, leporello.export.gelato_cover(product, count)), p, fonts, mut out)?
     } else if printer == "any" {
         save(std.path.join(dir, "$name.pdf"), leporello.export.single(p, product, fonts, cover), p, fonts, mut out)?
     } else { fail no("`printer` is gelato, cewe or any.") }

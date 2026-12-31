@@ -107,7 +107,7 @@ pub fn screens(home: str, user: str, year: i64, move fonts: leporello.font.Fonts
             s.preview = true
             shoot(mut r, mut s, std.path.join(dir, "preview-$n.png"), mut ok)
             s.preview = false
-            s.screen = .Order; s.refresh(); if !s.made.cewe { s.press = 1 }
+            s.screen = .Order; s.refresh(); if !s.made.cewe { s.press = if s.made.catalog.is_empty() { 2 } else { 1 } }
             shoot(mut r, mut s, std.path.join(dir, "order-$n.png"), mut ok)
             if s.made.cewe { s.press = 1; s.set.lang = "de"; shoot(mut r, mut s, std.path.join(dir, "gelato-$n.png"), mut ok); s.set.lang = "en"; s.press = 0 }
         }

@@ -20,22 +20,18 @@ pub struct Product {
     pub max_pages: u64
     pub step: u64
     pub hard: bool = false
-    /// The Gelato product, when its documentation or shop names one. Others are looked up when ordering.
-    pub gelato: str = ""
-    /// Gelato catalog to search, and the paper format to search for.
+    /// Gelato catalog to search, and the paper format to search for. Without a catalog Gelato doesn't print it.
     pub catalog: str = ""
     pub paper: str = ""
     /// Can go to CEWE's PDF upload. CEWE sets the exact size in its own template.
     pub cewe: bool = false
 }
 
-const HARD_TAIL: str = "_pt_170-gsm-65lb-coated-silk_cl_4-4_ccl_4-4_bt_glued-left_ct_matt-lamination_prt_1-0_cpt_130-gsm-65-lb-cover-coated-silk_ver"
-
-priv fn book(id: str, en: str, de: str, w: f64, h: f64, hard: bool, paper: str, gelato: str) -> Product {
+priv fn book(id: str, en: str, de: str, w: f64, h: f64, hard: bool, paper: str) -> Product {
     Product {
         id: id.clone(), family: .Book, en: en.clone(), de: de.clone(), w, h, bleed: 3.0, safe: 6.0,
-        min_pages: 30, max_pages: 200, step: 2, hard, gelato: gelato.clone(),
-        catalog: if hard { "photobooks-hardcover" } else { "photobooks-softcover" }, paper: paper.clone(), cewe: true,
+        min_pages: 30, max_pages: 200, step: 2, hard,
+        catalog: if hard { "hard-cover-photobooks" } else { "soft-cover-photobooks" }, paper: paper.clone(), cewe: true,
     }
 }
 
@@ -47,27 +43,25 @@ priv fn sheet(id: str, family: Family, en: str, de: str, w: f64, h: f64, pages: 
 }
 
 pub fn products() -> Vec<Product> {
-    let square = "photobooks-hardcover_pf_200x200-mm-8x8-inch$HARD_TAIL"
-    let tall = "photobooks-hardcover_pf_210x280-mm-8x11-inch$HARD_TAIL"
     [
-        book("book-square-20", "Hardcover book, square 20 × 20 cm", "Hardcover-Buch, quadratisch 20 × 20 cm", 200.0, 200.0, true, "200x200-mm-8x8-inch", square),
-        book("book-portrait", "Hardcover book, portrait 21 × 28 cm", "Hardcover-Buch, hoch 21 × 28 cm", 210.0, 280.0, true, "210x280-mm-8x11-inch", tall),
-        book("book-landscape", "Hardcover book, landscape 28 × 21 cm", "Hardcover-Buch, quer 28 × 21 cm", 280.0, 210.0, true, "280x210-mm-11x8-inch", ""),
-        book("book-square-28", "Hardcover book, large square 28 × 28 cm", "Hardcover-Buch, groß quadratisch 28 × 28 cm", 280.0, 280.0, true, "280x280-mm-11x11-inch", ""),
-        book("softcover-square-14", "Softcover book, small square 14 × 14 cm", "Softcover-Buch, klein quadratisch 14 × 14 cm", 140.0, 140.0, false, "140x140-mm-5.5x5.5-inch", ""),
-        book("softcover-square-20", "Softcover book, square 20 × 20 cm", "Softcover-Buch, quadratisch 20 × 20 cm", 200.0, 200.0, false, "200x200-mm-8x8-inch", ""),
-        book("softcover-portrait", "Softcover book, portrait 21 × 28 cm", "Softcover-Buch, hoch 21 × 28 cm", 210.0, 280.0, false, "210x280-mm-8x11-inch", ""),
-        sheet("wall-a4", .WallCalendar, "Wall calendar, A4 portrait", "Wandkalender, A4 hoch", 210.0, 297.0, 13, "wall-calendars", "A4"),
-        sheet("wall-a4-landscape", .WallCalendar, "Wall calendar, A4 landscape", "Wandkalender, A4 quer", 297.0, 210.0, 13, "wall-calendars", "A4"),
-        sheet("wall-a3", .WallCalendar, "Wall calendar, A3 portrait", "Wandkalender, A3 hoch", 297.0, 420.0, 13, "wall-calendars", "A3"),
-        sheet("desk-a5", .DeskCalendar, "Desk calendar, A5 landscape", "Tischkalender, A5 quer", 210.0, 148.0, 13, "desk-calendars", "A5"),
+        book("book-square-20", "Hardcover book, square 20 × 20 cm", "Hardcover-Buch, quadratisch 20 × 20 cm", 200.0, 200.0, true, "200x200-mm-8x8-inch"),
+        book("book-portrait", "Hardcover book, portrait 21 × 28 cm", "Hardcover-Buch, hoch 21 × 28 cm", 210.0, 280.0, true, "210x280-mm-8x11-inch"),
+        book("book-landscape", "Hardcover book, landscape 28 × 21 cm", "Hardcover-Buch, quer 28 × 21 cm", 280.0, 210.0, true, "280x210-mm-11x8-inch"),
+        book("book-square-28", "Hardcover book, large square 28 × 28 cm", "Hardcover-Buch, groß quadratisch 28 × 28 cm", 280.0, 280.0, true, "280x280-mm-11x11-inch"),
+        book("softcover-square-14", "Softcover book, small square 14 × 14 cm", "Softcover-Buch, klein quadratisch 14 × 14 cm", 140.0, 140.0, false, "140x140-mm-5.5x5.5-inch"),
+        book("softcover-square-20", "Softcover book, square 20 × 20 cm", "Softcover-Buch, quadratisch 20 × 20 cm", 200.0, 200.0, false, "200x200-mm-8x8-inch"),
+        book("softcover-portrait", "Softcover book, portrait 21 × 28 cm", "Softcover-Buch, hoch 21 × 28 cm", 210.0, 280.0, false, "210x280-mm-8x11-inch"),
+        sheet("wall-a4", .WallCalendar, "Wall calendar, A4 portrait", "Wandkalender, A4 hoch", 210.0, 297.0, 13, "calendars", "A4"),
+        sheet("wall-a4-landscape", .WallCalendar, "Wall calendar, A4 landscape", "Wandkalender, A4 quer", 297.0, 210.0, 13, "calendars", "A4"),
+        sheet("wall-a3", .WallCalendar, "Wall calendar, A3 portrait", "Wandkalender, A3 hoch", 297.0, 420.0, 13, "calendars", "A3"),
+        sheet("desk-a5", .DeskCalendar, "Desk calendar, A5 landscape", "Tischkalender, A5 quer", 210.0, 148.0, 13, "", "A5"),
         sheet("year-a3", .YearPlanner, "Year planner, A3 landscape", "Jahresplaner, A3 quer", 420.0, 297.0, 1, "posters", "A3"),
         sheet("year-a2", .YearPlanner, "Year planner, A2 landscape", "Jahresplaner, A2 quer", 594.0, 420.0, 1, "posters", "A2"),
         sheet("card-a5", .Card, "Folded card, A5", "Klappkarte, A5", 148.0, 210.0, 4, "folded-cards", "A5"),
         sheet("postcard-a6", .Postcard, "Postcard, A6 landscape", "Postkarte, A6 quer", 148.0, 105.0, 2, "cards", "A6"),
         sheet("poster-a3", .Poster, "Poster, A3 portrait", "Poster, A3 hoch", 297.0, 420.0, 1, "posters", "A3"),
         sheet("poster-a2", .Poster, "Poster, A2 portrait", "Poster, A2 hoch", 420.0, 594.0, 1, "posters", "A2"),
-        sheet("poster-50x70", .Poster, "Poster, 50 × 70 cm", "Poster, 50 × 70 cm", 500.0, 700.0, 1, "posters", "500x700-mm-20x28-inch"),
+        sheet("poster-50x70", .Poster, "Poster, 50 × 70 cm", "Poster, 50 × 70 cm", 500.0, 700.0, 1, "posters", "500x700-mm"),
     ]
 }
 

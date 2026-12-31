@@ -250,6 +250,8 @@ pub struct State {
     pub waited: u64 = 0
     pub copies: u64 = 1
     pub choices: Vec<leporello.gelato.Choice> = []
+    /// What the papers were looked up for: format and country.
+    pub looked: str = ""
     pub choice: u64 = 0
     pub quote: leporello.gelato.Report = leporello.gelato.Report {}
     pub quote_rev: u64 = 0
@@ -267,7 +269,7 @@ pub const BOTTOM: f64 = 132.0
 
 pub fn State.t(s: State, en: str, de: str) -> str { if s.set.lang == "de" { de.clone() } else { en.clone() } }
 pub fn State.say(mut s: State, en: str, de: str) { s.note = s.t(en, de); s.bad = false }
-pub fn State.warn(mut s: State, why: str) { s.note = why.clone(); s.bad = true }
+pub fn State.warn(mut s: State, why: str) { s.note = if s.set.lang == "de" { leporello.words.german(why) } else { why.clone() }; s.bad = true }
 
 pub fn settings_path(home: str) -> str { std.path.join(home, "settings.json") }
 
@@ -934,7 +936,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             s.preview = false
             s.screen = to
             if to == .Home { s.refresh() }
-            if to == .Order { s.refresh(); if !s.made.cewe && s.press == 0 { s.press = 1 }; s.look_for_problems(); s.files = []; if s.p.rev != s.quote_rev { s.forget_price() }; s.find_papers() }
+            if to == .Order { s.refresh(); if !s.made.cewe && s.press == 0 { s.press = 1 }; if s.made.catalog.is_empty() { s.press = 2 }; s.look_for_problems(); s.files = []; if s.p.rev != s.quote_rev { s.forget_price() }; s.find_papers() }
             s.keep_settings()
         }
         .Toggle { what } => s.open = if s.open == what { "" } else { what.clone() }
@@ -1434,6 +1436,8 @@ priv fn State.save_files(mut s: State, printer: str) needs { std.sys.Fs } {
 priv fn State.find_papers(mut s: State) needs { std.sys.Fs, std.sys.Process } {
     if s.press != 1 || s.set.gelato_key.is_empty() { return }
     if s.set.uploads.is_empty() { s.linking = true }
+    if s.made.catalog.is_empty() { return }
+    if !s.looked.starts_with("${s.made.id} ") { s.choices = [] }
     if !s.linking && s.choices.is_empty() && s.job.is_empty() { s.ask("find") }
 }
 
@@ -1442,6 +1446,9 @@ priv fn State.ask(mut s: State, step: str) needs { std.sys.Fs, std.sys.Process }
     if !s.job.is_empty() || (step == "draft" && !s.draft.is_empty()) { return }
     s.note = ""
     s.keep_settings()
+    let here = "${s.made.id} ${s.set.ship.country}"
+    // Papers for another country may not be sent to this one.
+    if step == "find" || (step == "price" && s.looked != here) { s.choices = []; s.choice = 0; s.looked = here; if step == "price" { s.ask("find"); return } }
     if step != "find" {
         let wrong = leporello.gelato.address_problem(s.set.ship, s.set.lang == "de")
         if !wrong.is_empty() { s.warn(wrong); return }

@@ -21,7 +21,7 @@ pub struct Address {
 }
 
 @derive(std.Json)
-pub struct Choice { pub uid: str = "", pub label: str = "" }
+pub struct Choice { pub uid: str = "", pub label: str = "", pub rank: i64 = 0 }
 
 @derive(std.Json)
 pub struct Shipping { pub uid: str = "", pub name: str = "", pub price: f64 = 0.0, pub currency: str = "", pub from: i64 = 0, pub to: i64 = 0 }
@@ -118,18 +118,6 @@ priv fn post(url: str, key: str, body: str) -> std.json.Value needs { std.sys.Pr
 
 // ---- Finding the product
 
-/// Words a Gelato catalog's name must have to hold this kind of product.
-priv fn catalog_words(p: leporello.Product) -> Vec<str> {
-    match p.family {
-        .Book => if p.hard { ["photobooks-hardcover"] } else { ["photobooks-softcover"] }
-        .WallCalendar => ["wall-calendar"]
-        .DeskCalendar => ["desk-calendar"]
-        .Card => ["folded-card", "cards"]
-        .Postcard => ["postcard", "cards"]
-        _ => ["poster"]
-    }
-}
-
 /// Whether a found product has our size. Gelato's formats in inches differ by a millimetre or two.
 pub fn same_size(v: std.json.Value, p: leporello.Product) -> bool {
     let d = part(v, "dimensions")
@@ -138,44 +126,104 @@ pub fn same_size(v: std.json.Value, p: leporello.Product) -> bool {
     std.f64.abs(w - p.w) <= 3.0 && std.f64.abs(h - p.h) <= 3.0
 }
 
-/// "170 gsm 65lb coated silk · matt lamination", from what Gelato says about a product.
-pub fn label(v: std.json.Value) -> str {
+/// Whether someone would pick this for our file: the right fold, no foil, a calendar with a hook, both sides of a postcard.
+pub fn suits(v: std.json.Value, p: leporello.Product, country: str) -> bool {
     let a = part(v, "attributes")
-    let bits: Vec<str> = []
-    for k in ["PaperType", "CoatingType", "ProtectionType", "Orientation"] {
-        let t = text(a, k)
-        if !t.is_empty() && t != "none" { bits.push(t.replace("-", " ")) }
+    let state = text(a, "ProductStatus")
+    if !same_size(v, p) || !(state.is_empty() || state == "activated") { return false }
+    let foil = text(a, "SpotFinishingType")
+    if !(foil.is_empty() || foil == "none") { return false }
+    // A4 and A3 exist upright and sideways under the same name, and a few are listed the wrong way round.
+    let way = text(a, "Orientation")
+    if p.w != p.h && !way.is_empty() && way != (if p.w > p.h { "hor" } else { "ver" }) { return false }
+    let fits = match p.family {
+        .WallCalendar => text(a, "BindingType") == "wire-with-hook-top"
+        .Card => { let f = text(a, "FoldingType"); f == "fold-ver" || f == "crease-ver" }
+        .Postcard => text(a, "ColorType") == "4-4"
+        _ => true
     }
-    if bits.is_empty() { text(v, "productUid") } else { std.text.join(bits, " · ") }
+    if !fits { return false }
+    let paper = paper_of(v)
+    // Papers in pounds are printed in North America, and thin ones make poor postcards.
+    if !paper.contains("gsm") && country != "US" && country != "CA" { return false }
+    if p.family == .Postcard && (paper.starts_with("115-") || paper.starts_with("150-") || paper.starts_with("170-")) { return false }
+    let to = part(v, "supportedCountries")
+    for i in 0..to.len() { if to.at_view(i) is .Some(x) { if (x.as_str() ?? "") == country { return true } } }
+    false
 }
 
-priv fn find(p: leporello.Product, key: str) -> Vec<Choice> needs { std.sys.Process } fails { leporello.store.Refused } {
-    if !p.gelato.is_empty() { return [Choice { uid: p.gelato.clone(), label: "170 g coated silk, matt cover" }] }
-    let all = get("$PRODUCTS/catalogs", key)?
-    let rows = if all.is_array() { all.clone() } else { part(all, "data") }
-    let out: Vec<Choice> = []
-    for word in catalog_words(p) {
-        for i in 0..rows.len() {
-            let uid = if rows.at_view(i) is .Some(r) { text(r, "catalogUid") } else { "" }
-            if !uid.contains(word) { continue }
-            let offset: u64 = 0
-            // At most 500 products a catalog, so a huge one can't run on for minutes.
-            while offset < 500 {
-                let found = post("$PRODUCTS/catalogs/$uid/products:search", key, "{\"limit\":100,\"offset\":$offset}")?
-                let list = part(found, "products")
-                for n in 0..list.len() {
-                    if list.at_view(n) is .Some(v) {
-                        let state = text(part(v, "attributes"), "ProductStatus")
-                        if same_size(v, p) && (state.is_empty() || state == "activated") && out.len() < 40 { out.push(Choice { uid: text(v, "productUid"), label: label(v) }) }
-                    }
-                }
-                if list.len() < 100 { break }
-                offset += 100
-            }
-        }
-        if !out.is_empty() { break }
+/// "250-gsm-coated-silk". Books only say it in their product name, between _pt_ and _cl_.
+priv fn paper_of(v: std.json.Value) -> str {
+    let named = text(part(v, "attributes"), "PaperType")
+    if !named.is_empty() { return named }
+    let uid = text(v, "productUid")
+    let .Ok(from) = (try uid.find("_pt_")) else { return "" }
+    let rest = uid[from + 4..].clone()
+    let .Ok(to) = (try rest.find("_cl_")) else { return "" }
+    rest[..to].clone()
+}
+
+/// Lower comes first: plain silk paper of the usual weight, which is also the cheapest nearby.
+priv fn rank(v: std.json.Value, p: leporello.Product) -> i64 {
+    let paper = paper_of(v)
+    let usual: i64 = if p.family == .Poster || p.family == .YearPlanner { 200 } else { 350 }
+    let weight = if (try paper.find("-")) is .Ok(n) { std.text.parse_i64(paper[..n]) ?? 0 } else { 0 }
+    let off = if weight > usual { weight - usual } else { usual - weight }
+    let coat = text(part(v, "attributes"), "CoatingType")
+    off + (if coat.is_empty() || coat == "none" { 0 } else { 1000 }) + (if paper.contains("silk") { 0 } else { 2000 })
+}
+
+/// "250 g, silk", from what Gelato says about a product.
+pub fn label(v: std.json.Value, de: bool) -> str {
+    let a = part(v, "attributes")
+    let paper = paper_of(v)
+    if paper.is_empty() { return text(v, "productUid") }
+    let bits: Vec<str> = []
+    if (try paper.find("-gsm")) is .Ok(n) { bits.push("${paper[..n]} g") } else if (try paper.find("-lb")) is .Ok(n) { bits.push("${paper[..n]} lb") }
+    if paper.contains("archival") { bits.push(if de { "Kunstdruck, naturweiß" } else { "fine art, off-white" }) }
+    else if paper.contains("uncoated") { bits.push(if de { "matt, ungestrichen" } else { "matte, uncoated" }) }
+    else if paper.contains("silk") { bits.push(if de { "seidenmatt" } else { "silk" }) }
+    else if paper.contains("gloss") { bits.push(if de { "glänzend" } else { "glossy" }) }
+    let coat = text(a, "CoatingType")
+    let both = text(a, "ProtectionType") == "1-1"
+    if text(v, "productUid").starts_with("photobooks") { if coat.contains("matt") { bits.push(if de { "matter Umschlag" } else { "matte cover" }) }; return std.text.join(bits, ", ") }
+    if coat.contains("gloss") { bits.push(if de { if both { "beidseitig glänzend beschichtet" } else { "glänzend beschichtet" } } else { if both { "glossy finish on both sides" } else { "glossy finish" } }) }
+    if coat.contains("matt") { bits.push(if de { if both { "beidseitig matt beschichtet" } else { "matt beschichtet" } } else { if both { "matte finish on both sides" } else { "matte finish" } }) }
+    std.text.join(bits, ", ")
+}
+
+/// What to ask a catalog for. Books have one paper and few sizes, so all of them are looked at.
+pub fn search_body(p: leporello.Product, offset: u64) -> str {
+    let only = if p.family == .Book { "" } else { "\"attributeFilters\":{\"PaperFormat\":[${std.json.encode(p.paper)}]}," }
+    "{$only\"limit\":100,\"offset\":$offset}"
+}
+
+/// Adds what suits, naming each paper only once.
+pub fn gather(found: std.json.Value, p: leporello.Product, country: str, de: bool, mut out: Vec<Choice>) {
+    let list = part(found, "products")
+    for n in 0..list.len() {
+        let .Some(v) = list.at_view(n) else { continue }
+        if !suits(v, p, country) { continue }
+        let name = label(v, de)
+        let known = false
+        for c in out { if c.label == name { known = true } }
+        if !known { out.push(Choice { uid: text(v, "productUid"), label: name, rank: rank(v, p) }) }
     }
-    if out.is_empty() { fail no("Gelato has no product in this size right now. You can still save the PDF and print it elsewhere.") }
+}
+
+priv fn find(p: leporello.Product, key: str, country: str, de: bool) -> Vec<Choice> needs { std.sys.Process } fails { leporello.store.Refused } {
+    if p.catalog.is_empty() { fail no("Gelato doesn't print this format. You can save the PDF and print it elsewhere.") }
+    let out: Vec<Choice> = []
+    let offset: u64 = 0
+    // At most 500 products, so a huge catalog can't run on for minutes.
+    while offset < 500 {
+        let found = post("$PRODUCTS/catalogs/${p.catalog}/products:search", key, search_body(p, offset))?
+        gather(found, p, country, de, mut out)
+        if part(found, "products").len() < 100 { break }
+        offset += 100
+    }
+    out.sort_by_key({ c => c.rank })
+    if out.is_empty() { fail no("Gelato doesn't send this format to $country right now. You can save the PDF and print it elsewhere.") }
     out
 }
 
@@ -194,10 +242,8 @@ pub fn cover(v: std.json.Value, p: leporello.Product) -> leporello.export.Cover 
     c
 }
 
-/// Gelato counts both sides of both covers.
-pub fn page_count(p: leporello.Product, pages: u64) -> u64 {
-    match p.family { .Book => pages - 2 + 4, .WallCalendar => pages, .DeskCalendar => pages, .Card => 4, _ => 0 }
-}
+/// Gelato counts only the pages inside a book. Everything else has a fixed number and needs none.
+pub fn page_count(p: leporello.Product, pages: u64) -> u64 { if p.family == .Book { pages - 2 } else { 0 } }
 
 priv fn count_field(p: leporello.Product, pages: u64) -> str { let n = page_count(p, pages); if n == 0 { "" } else { "\"pageCount\":$n," } }
 
@@ -271,7 +317,7 @@ pub fn work(home: str, j: Job, fonts: leporello.font.Fonts, stamp: str) -> Repor
     if set.gelato_key.is_empty() { fail no("Fill in your Gelato API key in the settings first.") }
     let p = leporello.store.load(home, j.project)?
     let made = leporello.ops.product_of(p)?
-    if j.step == "find" { return Report { step: "find", choices: find(made, set.gelato_key)? } }
+    if j.step == "find" { return Report { step: "find", choices: find(made, set.gelato_key, j.to.country, set.lang == "de")? } }
     if j.step == "price" {
         let wrap = leporello.export.cover(made, if made.family == .Book { p.pages.len() - 2 } else { 0 })
         if made.family == .Book {
@@ -279,7 +325,7 @@ pub fn work(home: str, j: Job, fonts: leporello.font.Fonts, stamp: str) -> Repor
         }
         let path = std.path.join(home, "order.pdf")
         let out: Vec<str> = []
-        leporello.ops.save(path, leporello.export.single(p, made, fonts, wrap), p, fonts, mut out)?
+        leporello.ops.save(path, leporello.export.gelato(p, made, fonts, wrap), p, fonts, mut out)?
         let url = upload(path, set)?
         std.sys.Fs.remove(path) ?? ()
         let r = read_quote(post("$ORDERS/orders:quote", set.gelato_key, quote_body(made, p.pages.len(), j, url))?)?

@@ -29,8 +29,8 @@ test "what is sent is a draft with the documented fields" {
     let v = value(order_body(p, 32, j, "9"))
     assert text(v, "orderType") == "draft" && text(v, "orderReferenceId") == "trip-9" && text(v, "shipmentMethodUid") == "s"
     let item = value(order_body(p, 32, j, "9")).get("items")?.at(0)?
-    // 30 pages inside plus both sides of both covers.
-    assert num(item, "pageCount") == 34.0 && num(item, "quantity") == 2.0
+    // The 30 pages inside; Gelato adds the cover itself.
+    assert num(item, "pageCount") == 30.0 && num(item, "quantity") == 2.0
     let to = v.get("shippingAddress")?
     assert text(to, "firstName") == "A\"b" && to.get_view("phone").is_none()
 }
@@ -46,7 +46,7 @@ test "addresses are checked before Gelato sees them" {
 
 test "Gelato's website gets covers in the sizes Gelato uses" {
     let ids = ["book-portrait", "book-square-20", "book-square-28", "softcover-portrait"]
-    let sizes: Vec<Vec<f64>> = [[478.0, 326.0, 483.0, 491.0], [458.0, 246.0, 463.0, 471.0], [616.8, 325.4, 621.8, 629.8], [428.71, 286.0, 434.33, 442.13]]
+    let sizes: Vec<Vec<f64>> = [[478.0, 326.0, 483.0, 491.0], [458.0, 246.0, 463.0, 471.0], [618.0, 326.0, 623.0, 631.0], [428.72, 286.0, 434.3, 442.05]]
     for i in 0..ids.len() {
         let p = leporello.product(ids[i]) ?? leporello.products()[0].clone()
         let a = leporello.export.gelato_cover(p, 28)
@@ -87,4 +87,43 @@ test "nobody needs an API key, and someone who has one can add and remove it" {
         leporello.desk.update(mut s, .ForgetGelato, mut c)
         assert leporello.desk.load_settings(t.path().clone()).gelato_key.is_empty()
     }
+}
+
+priv fn made(id: str) -> leporello.Product { leporello.product(id) ?? leporello.products()[0].clone() }
+
+priv fn row(uid: str, w: str, h: str, way: str, wire: str, to: str, state: str) -> str { "{\"productUid\":\"$uid\",\"attributes\":{\"BindingType\":\"$wire\",\"CoatingType\":\"none\",\"Orientation\":\"$way\",\"PaperType\":\"250-gsm-coated-silk\",\"ProductStatus\":\"$state\",\"ProtectionType\":\"none\"},\"dimensions\":{\"Width\":{\"value\":$w},\"Height\":{\"value\":\"$h\"}},\"supportedCountries\":[$to]}" }
+
+test "papers come from Gelato's real answers, only the ones that suit" {
+    // Shortened from Gelato's catalog: a hook, a wire without one, sideways, North America only, and withdrawn.
+    let eu = "\"FR\",\"DE\""
+    let rows: Vec<str> = [row("good", "210", "297", "ver", "wire-with-hook-top", eu, "activated"), row("again", "210", "297", "ver", "wire-with-hook-top", eu, "activated"), row("nohook", "210", "297", "ver", "wire-o-top", eu, "activated"), row("side", "297", "210", "hor", "wire-with-hook-top", eu, "activated"), row("us", "210", "297", "ver", "wire-with-hook-top", "\"US\"", "activated"), row("old", "210", "297", "ver", "wire-with-hook-top", eu, "deactivated")]
+    let v = value("{\"products\":[${std.text.join(rows, ",")}]}")
+    let out: Vec<Choice> = []
+    gather(v, made("wall-a4"), "DE", true, mut out)
+    assert out.len() == 1 && out[0].uid == "good" && out[0].label == "250 g, seidenmatt"
+    let book = value("{\"productUid\":\"photobooks-hardcover_pf_x_pt_170-gsm-65lb-coated-silk_cl_4-4\",\"attributes\":{\"CoverPaperType\":\"x\"}}")
+    assert label(book, false) == "170 g, silk"
+    let none: Vec<Choice> = []
+    gather(v, made("wall-a4"), "JP", true, mut none)
+    assert none.is_empty()
+    assert search_body(made("wall-a3"), 100) == "{\"attributeFilters\":{\"PaperFormat\":[\"A3\"]},\"limit\":100,\"offset\":100}"
+}
+
+test "Gelato gets a blank page after December, and only knows its own formats" {
+    let known: Vec<str> = ["hard-cover-photobooks", "soft-cover-photobooks", "calendars", "folded-cards", "cards", "posters", ""]
+    for p in leporello.products() { assert known.contains(p.catalog) }
+    let fonts = leporello.font.Fonts { all: [] }
+    let p = leporello.Project { title: "t", product: "wall-a3" }
+    for i in 0u64..13 { p.pages.push(leporello.Page { id: i + 1 }) }
+    let a3 = made("wall-a3")
+    let out = leporello.export.gelato(p, a3, fonts, leporello.export.gelato_cover(a3, 13))
+    assert out.len() == 14 && out[13].parts.is_empty() && out[13].w == 305.0 && out[13].h == 428.0
+    assert leporello.export.single(p, a3, fonts, leporello.export.gelato_cover(a3, 13)).len() == 13
+    assert page_count(a3, 13) == 0 && page_count(made("book-portrait"), 34) == 32
+}
+
+test "what goes wrong is said in German too" {
+    assert leporello.words.german("Gelato doesn't send this format to US right now. You can save the PDF and print it elsewhere.") == "Gelato verschickt dieses Format gerade nicht nach US. Du kannst das PDF speichern und woanders drucken lassen."
+    assert leporello.words.german("/a/b.jpg is damaged.") == "Beschädigt: /a/b.jpg"
+    assert leporello.words.german("something else") == "something else"
 }
