@@ -73,3 +73,27 @@ test "photos without a date are only dropped when they are true copies" {
     let all = [shot(1, 0, 255, 50.0), shot(2, 0, 255, 51.0), shot(3, 0, 254, 50.0), shot(4, 0, 255, 50.0)]
     assert choose(all.to_vec()).len() == 3
 }
+
+test "a calendar can become a family planner and back" {
+    let product = leporello.product("wall-a4") ?? { fail std.Malformed { at: 0 } }
+    for count in [0u64, 1, 5, 28, 80] {
+        let p = leporello.Project { title: "", product: "wall-a4", year: 2027, month: 1 }
+        for i in 1u64..=count { p.photos.push(shot(i, i.to_i64() * 86400 * 5, i * 0x1234567, 50.0 + i.to_f64())) }
+        p.next_id = 1000
+        draft(mut p, product)
+        p.pages[3].items.push(leporello.Item { id: p.take_id(), kind: .Text, x: 1.0, y: 1.0, w: 50.0, h: 9.0, text: "Urlaub" })
+        p.design = "family"
+        restyle(mut p, product)
+        for k in 1u64..13 {
+            let photos: u64 = 0
+            let months: u64 = 0
+            for it in p.pages[k].items { if it.kind == .Photo { photos += 1; assert it.w > 40.0 && it.y > 10.0 }; if it.kind == .Month { months += 1; assert it.month == k.to_i64() } }
+            assert months == 1 && photos >= 1 && photos <= 4
+            if count == 0 || count == 80 { assert photos == 4 }
+        }
+        assert p.pages[3].items[p.pages[3].items.len() - 1].text == "Urlaub"
+        p.design = ""
+        restyle(mut p, product)
+        assert p.pages.len() == 13 && p.pages[1].items.len() == 2 && p.pages[3].items.len() == 3
+    }
+}

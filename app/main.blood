@@ -9,6 +9,7 @@ pub fn flags(args: Vec<str>) -> str fails { leporello.store.Refused } {
     let one: Vec<str> = []
     let paths: Vec<str> = []
     let photos: Vec<str> = []
+    let people: Vec<str> = []
     let i: u64 = 0
     while i < args.len() {
         if !args[i].starts_with("--") || i + 1 >= args.len() { fail leporello.store.Refused { why: "Arguments look like --page 3, or one JSON object. \"${args[i]}\" doesn't fit." } }
@@ -18,14 +19,16 @@ pub fn flags(args: Vec<str>) -> str fails { leporello.store.Refused } {
         i += 2
         if key == "out" { continue }
         if key == "paths" { paths.push(quote(v)); continue }
+        if key == "people" { people.push(quote(v)); continue }
         if key == "photos" { photos.push(v.clone()); continue }
-        let words = ["project", "title", "product", "lang", "state", "kind", "text", "font", "align", "color", "background", "printer", "dir", "path", "border_color", "order"]
+        let words = ["project", "title", "product", "lang", "state", "kind", "text", "font", "align", "color", "background", "printer", "dir", "path", "border_color", "order", "design"]
         let word = false
         for w in words { if w == key { word = true } }
         let raw = if word { quote(v) } else { v }
         one.push("\"$key\":$raw")
     }
     if !paths.is_empty() { one.push("\"paths\":[${std.text.join(paths, ",")}]") }
+    if !people.is_empty() { one.push("\"people\":[${std.text.join(people, ",")}]") }
     if !photos.is_empty() { one.push("\"photos\":[${std.text.join(photos, ",")}]") }
     "{${std.text.join(one, ",")}}"
 }

@@ -143,6 +143,20 @@ priv fn ask_remove(mut v: ui.View<Msg>, s: State, l: Look) {
 
 /// Where a calendar starts and whose holidays it shows. For new projects and in the editor.
 fn calendar_settings(mut v: ui.View<Msg>, s: State, l: Look, year: i64, month: i64, land: str) {
+    let editing = s.screen == .Editor
+    if (if editing { s.made.family } else { leporello.products()[s.product].family }) == .WallCalendar {
+        let family = if editing { s.p.design == "family" } else { s.family }
+        head(mut v, "dh", s.t("Design", "Gestaltung"), l)
+        v.row("design", ui.Box { gap: 6.0 }) { mut v =>
+            button(mut v, "grid", s.t("Month", "Monat"), .Fill, l, !family, if family { .Design(false) } else { .Tick })
+            button(mut v, "family", s.t("Family", "Familie"), .Fill, l, family, if family { .Tick } else { .Design(true) })
+        }
+        if family {
+            let st = hint_style(mut v, l, s.people)
+            v.text_field("people", s.t("Anna, Ben, Clara", "Anna, Ben, Clara"), s.people, ui.FieldSpec { h: .Fixed { pt: 34.0 }, style: st }) { move x => Msg.People(move x) }
+            words(mut v, "pw", s.t("One column for each name. Put commas between them.", "Eine Spalte für jeden Namen. Trenne sie mit Kommas."), 12.0, ui.FACE_REGULAR, l.quiet)
+        }
+    }
     head(mut v, "ch", s.t("First month", "Erster Monat"), l)
     let months: Vec<str> = []
     for m in 1i64..13 { months.push(leporello.dates.month_name(m, s.set.lang)) }

@@ -1,11 +1,17 @@
-The first release of Leporello: photo books, calendars, cards and posters, designed on your own computer.
+Photo books, calendars, cards and posters, designed on your own computer.
+
+**New in 0.2.0**
+
+- **Family planner** for wall calendars: photos in a row, the month in script, a line for each day and a column for each person, with calendar weeks and holidays. You can switch an existing calendar in its **Calendar** tab.
+- **Script** as another font for texts.
+- **Language:** Leporello starts in the language you chose while installing, or your computer's own.
 
 | System | File |
 | --- | --- |
-| Windows 10 or 11 | `Leporello-0.1.0-windows-setup.exe` |
-| macOS 15 or newer, Apple silicon | `Leporello-0.1.0-mac-arm64.dmg` |
-| Debian 12, Ubuntu 22.04 or newer | `leporello_0.1.0_amd64.deb` |
-| Other Linux on x86-64 | `leporello-0.1.0-linux-x86_64.tar.gz`, unpack and run `./setup.sh` |
+| Windows 10 or 11 | `Leporello-0.2.0-windows-setup.exe` |
+| macOS 15 or newer, Apple silicon | `Leporello-0.2.0-mac-arm64.dmg` |
+| Debian 12, Ubuntu 22.04 or newer | `leporello_0.2.0_amd64.deb` |
+| Other Linux on x86-64 | `leporello-0.2.0-linux-x86_64.tar.gz`, unpack and run `./setup.sh` |
 
 **First start:** the Windows and Mac files aren't signed by a paid developer account. On Windows choose **More info**, then **Run anyway**. On a Mac open it once, then choose **Open Anyway** in **System Settings › Privacy & Security**.
 

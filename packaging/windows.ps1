@@ -12,9 +12,11 @@ if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = "
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
 # Install and remove it once, to know that it works.
 $setup = Resolve-Path "dist\Leporello-$v-windows-setup.exe"
-Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/DIR=$env:RUNNER_TEMP\lep" -Wait
+Start-Process $setup -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/LANG=de","/DIR=$env:RUNNER_TEMP\lep" -Wait
 & "$env:RUNNER_TEMP\lep\leporello.exe" list_products | Select-Object -First 3
 if ($LASTEXITCODE) { throw "the installed program doesn't run" }
 python tools/update_test.py "$env:RUNNER_TEMP\lep\leporello.exe" $setup $v
 if ($LASTEXITCODE) { throw "the update failed" }
+# The app starts in the language chosen here, and an update keeps it.
+if ((Get-Content "$env:RUNNER_TEMP\lep\language.txt") -ne "de") { throw "the chosen language was lost" }
 Start-Process "$env:RUNNER_TEMP\lep\unins000.exe" -ArgumentList "/VERYSILENT" -Wait

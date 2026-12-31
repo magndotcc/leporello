@@ -2,7 +2,7 @@ namespace leporello.font
 
 test "bundled fonts cover what a German calendar needs" {
     let fonts = Fonts.load()?
-    assert fonts.all.len() == 10
+    assert fonts.all.len() == 12
     for f in fonts.all {
         assert f.units == 1000.0
         for c in "ÄÖÜäöüßéèçñ€„“–…0123456789".chars() { assert f.glyph(c) != 0 }

@@ -52,6 +52,12 @@ pub fn month_len(y: i64, m: i64) -> i64 {
     to_days(next) - to_days(Date { y, m, d: 1 })
 }
 
+/// The calendar week as printed in Germany (ISO 8601): the week with the year's first Thursday is week 1.
+pub fn week(t: Date) -> i64 {
+    let thursday = plus(t, 3 - weekday(t))
+    (to_days(thursday) - to_days(Date { y: thursday.y, m: 1, d: 1 })) / 7 + 1
+}
+
 /// The month `offset` months after `y`-`m`, for calendars that start mid-year.
 pub fn month_after(y: i64, m: i64, offset: i64) -> (i64, i64) {
     let n = y * 12 + (m - 1) + offset

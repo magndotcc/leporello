@@ -76,6 +76,10 @@ pub struct Project {
     pub state: str = ""
     pub year: i64 = 0
     pub month: i64 = 1
+    /// Wall calendars: "family" has a column for each person, empty is the plain month grid.
+    pub design: str = ""
+    /// Who the columns of a family planner are for.
+    pub people: Vec<str> = []
     pub next_id: u64 = 1
     /// Goes up with every change, so the app and agents notice each other's edits.
     pub rev: u64 = 0

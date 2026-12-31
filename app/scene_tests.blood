@@ -45,3 +45,21 @@ test "every product id is unique and page counts round up" {
     assert b.fit_pages(999) == 200
     assert b.total_pages(30) == 32
 }
+
+test "a family planner has a line for each day and person" {
+    let fonts = leporello.font.Fonts.load()?
+    let p = leporello.Project { title: "t", product: "wall-a4", lang: "de", state: "BY", design: "family", people: ["Anna", "Ben"] }
+    let page = leporello.Page { id: 1 }
+    page.items.push(leporello.Item { id: 2, kind: .Month, x: 0.0, y: 90.0, w: 210.0, h: 200.0, year: 2026, month: 12 })
+    p.pages.push(move page)
+    let marks = build(p, 0, fonts, 210.0, 297.0, 4.0)
+    for want in ["Dezember", "Anna", "Ben", "01", "31", "KW 50", "KW 53", "24: Heiligabend · 25: 1. Weihnachtstag · 26: 2. Weihnachtstag · 31: Silvester"] { assert count_text(marks, want) == 1 }
+    let lines: u64 = 0
+    let strong: u64 = 0
+    for m in marks {
+        if m is .Rect { x, y, w, h, .. } { if h == 0.15 { lines += 1 }; if h > 0.0 && y >= 90.0 { assert x >= 0.0 && x + w <= 210.01 && y + h <= 290.0 } }
+        if m is .Text { text, font, y, .. } { assert y <= 290.0; if text.len() == 2 && font == leporello.font.index("sans", true) { strong += 1 } }
+    }
+    // Two people on 31 days and a line before each of the four Mondays. Bold: Sundays 6, 13, 20, 27 and the 25th and 26th.
+    assert lines == 66 && strong == 6
+}

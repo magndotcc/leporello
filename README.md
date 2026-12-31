@@ -8,7 +8,7 @@ Make photo books, calendars, cards and posters on your own computer, then have t
 
 - **A first draft of every page.** Pick a folder of photos and Leporello lays out the whole book or calendar. No photo leaves your computer for this.
 - **A full editor.** Drag, resize, turn and crop with snapping. Text, colored areas, borders, paper colors, page layouts, undo and redo.
-- **Calendars** for the wall, the desk or the whole year, with public holidays for each German state.
+- **Calendars** for the wall, the desk or the whole year, with public holidays for each German state. The family planner has a column for each person and the calendar weeks.
 - **Checks before printing.** It warns about photos that are too small, empty frames and text too close to the cut.
 - **English and German**, light and dark.
 - **Small and quick.** One 18 MB program. A 32-page book becomes print PDFs in well under a second.

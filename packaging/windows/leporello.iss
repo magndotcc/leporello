@@ -33,6 +33,7 @@ Name: "{autoprograms}\Leporello"; Filename: "{app}\Leporello-app.exe"; IconFilen
 Filename: "{app}\Leporello-app.exe"; Description: "Leporello"; Flags: nowait postinstall skipifsilent
 [UninstallDelete]
 Type: files; Name: "{app}\*.old*"
+Type: files; Name: "{app}\language.txt"
 [UninstallRun]
 Filename: "reg"; Parameters: "delete HKCU\Software\Microsoft\Windows\CurrentVersion\Run /v Leporello /f"; Flags: runhidden; RunOnceId: "autostart"
 [Code]
@@ -59,6 +60,12 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if not StepAside('Leporello-app.exe') or not StepAside('leporello.exe') then Result := 'Leporello is in use. Close it and try again.';
+end;
+
+// Leporello starts in the language chosen here.
+procedure CurStepChanged(CurStep: TSetupStep);
+begin
+  if CurStep = ssPostInstall then SaveStringToFile(ExpandConstant('{app}\language.txt'), ActiveLanguage(), False);
 end;
 
 procedure PutBack(Name: String);

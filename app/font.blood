@@ -288,6 +288,9 @@ pub fn Fonts.load() -> Fonts fails { BadFont } {
     all.push(unpack(leporello.font_data.MODERN_BOLD, "LeporelloModern-Bold")?)
     all.push(unpack(leporello.font_data.HANDWRITING_REGULAR, "LeporelloHandwriting")?)
     all.push(unpack(leporello.font_data.HANDWRITING_BOLD, "LeporelloHandwriting-Bold")?)
+    // The script comes in one weight.
+    all.push(unpack(leporello.font_data.SCRIPT_REGULAR, "LeporelloScript")?)
+    all.push(unpack(leporello.font_data.SCRIPT_REGULAR, "LeporelloScript-Bold")?)
     Fonts { all: move all }
 }
 
@@ -297,7 +300,7 @@ priv fn unpack(text: str, name: str) -> Font fails { BadFont } {
 }
 
 /// In the order `Fonts.load` puts them.
-pub const FAMILIES: [str; 5] = ["sans", "serif", "elegant", "modern", "handwriting"]
+pub const FAMILIES: [str; 6] = ["sans", "serif", "elegant", "modern", "handwriting", "script"]
 
 pub fn index(family: str, bold: bool) -> u64 {
     for i in 0..FAMILIES.len() { if FAMILIES[i] == family { return i * 2 + (if bold { 1u64 } else { 0u64 }) } }

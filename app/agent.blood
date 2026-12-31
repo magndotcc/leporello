@@ -1,7 +1,7 @@
 /// How agents reach Leporello: MCP over stdin, and a small web service on this computer.
 namespace leporello.agent
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 pub const GUIDE: str = r#"Leporello makes photo books, calendars, cards and posters on this computer.
 You can create and edit projects. You can't order prints: the user does that in the app.

@@ -222,3 +222,10 @@ test "zooming keeps the point under the mouse" {
         assert s.zoom > 1.2 && near(a.1, b.1) && near(a.2, b.2)
     }
 }
+
+test "the window starts in the computer's language" {
+    for tag in ["de", "de_DE.UTF-8", "de-AT", "de:en", "\"de-DE\",\n \"en-US\"", "DE"] { assert language(tag) == "de" }
+    for tag in ["", "C", "en_US.UTF-8", "den", "\"en-DE\", \"de-DE\""] { assert language(tag) == "en" }
+    assert language(after("\n    LocaleName    REG_SZ    de-DE\r\n", "REG_SZ")) == "de"
+    assert names(" Anna, Ben ,,Clara") == ["Anna", "Ben", "Clara"].to_vec()
+}

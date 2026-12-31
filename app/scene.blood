@@ -142,6 +142,7 @@ priv fn fit(f: leporello.font.Font, text: str, size: f64, w: f64) -> str {
 /// A month with its name, weekday row and a grid of days with holiday names.
 priv fn month(p: leporello.Project, it: leporello.Item, fonts: leporello.font.Fonts, ground: Rgb, turn: Turn, mut out: Vec<Mark>) {
     if it.month < 1 || it.month > 12 { return }
+    if p.design == "family" { planner(p, it, fonts, ground, turn, mut out); return }
     let ink = rgb(it.color)
     let quiet = mix(ground, ink, 0.55)
     let rule = mix(ground, ink, 0.18)
@@ -187,6 +188,108 @@ priv fn month(p: leporello.Project, it: leporello.Item, fonts: leporello.font.Fo
             line(fonts, plain, t, x, cw, y + num * 1.05 + small * 1.4, small, .Left, if off { RED } else { quiet }, turn, mut out)
         }
     }
+}
+
+/// A month for the family: its name in script on a line, one row per day and one column per person.
+priv fn planner(p: leporello.Project, it: leporello.Item, fonts: leporello.font.Fonts, ground: Rgb, turn: Turn, mut out: Vec<Mark>) {
+    let ink = rgb(it.color)
+    let quiet = mix(ground, ink, 0.65)
+    let rule = mix(ground, ink, 0.5)
+    let de = p.lang == "de"
+    let plain = leporello.font.index(it.font, false)
+    let bold = leporello.font.index(it.font, true)
+    let script = leporello.font.index("script", false)
+    let size = std.num.min(it.w * 0.095, it.h * 0.1)
+    let base = it.y + size * 0.85
+    let name = leporello.dates.month_name(it.month, p.lang)
+    line(fonts, script, name, it.x, it.w, base, size, .Center, ink, turn, mut out)
+    // The line runs through, but leaves room for the loops of J, z and the like.
+    let at = base + size * 0.13
+    let from = it.x
+    for g in loops(fonts.all[script], name, it.x + (it.w - fonts.all[script].width(name, size)) / 2.0, size, size * 0.13) {
+        if g.0 > from { out.push(.Rect { x: from, y: at - 0.25, w: g.0 - from, h: 0.5, fill: ink, turn }) }
+        from = std.num.max(from, g.1)
+    }
+    if it.x + it.w > from { out.push(.Rect { x: from, y: at - 0.25, w: it.x + it.w - from, h: 0.5, fill: ink, turn }) }
+
+    let edge = it.w * 0.065
+    let left = it.x + it.w * 0.17
+    let space = it.w * 0.014
+    let n = if p.people.is_empty() { 4u64 } else { p.people.len() }
+    let cw = (it.x + it.w - edge - left - space * (n - 1).to_f64()) / n.to_f64()
+    let small = std.num.min(it.w * 0.0165, it.h * 0.018)
+    let names = at + size * 0.55
+    for i in 0..p.people.len() {
+        let who = fit(fonts.all[plain], p.people[i], small, cw)
+        line(fonts, plain, who, left + i.to_f64() * (cw + space), cw, names, small, .Center, ink, turn, mut out)
+    }
+    // Always room for 31 days, so every month looks the same.
+    let top = names + small * 0.5
+    let rh = (it.y + it.h - small * 1.6 - top) / 31.0
+    let num = std.num.min(rh * 0.6, small)
+    let right = it.x + it.w * 0.145
+    let hs = if p.state.is_empty() { [] } else { leporello.dates.holidays(it.year, p.state) }
+    let days: Vec<str> = []
+    for d in 1i64..=leporello.dates.month_len(it.year, it.month) {
+        let day = leporello.dates.Date { y: it.year, m: it.month, d }
+        let wd = leporello.dates.weekday(day)
+        let low = top + d.to_f64() * rh
+        let off = wd == 6
+        for h in hs { if h.date == day { off = off || !h.partly; days.push("$d: ${if de { h.de } else { h.en }}") } }
+        if !p.state.is_empty() && it.month == 12 && (d == 24 || d == 31) { days.push("$d: ${if d == 24 { if de { "Heiligabend" } else { "Christmas Eve" } } else if de { "Silvester" } else { "New Year's Eve" }}") }
+        let text = if d < 10 { "0$d" } else { "$d" }
+        line(fonts, if off { bold } else { plain }, text, right - cw, cw, low - rh * 0.32, num, .Right, ink, turn, mut out)
+        if wd == 0 {
+            let w = leporello.dates.week(day)
+            line(fonts, plain, if de { "KW $w" } else { "Wk $w" }, it.x + edge, cw, low - rh * 0.32, num * 0.85, .Left, quiet, turn, mut out)
+            if d > 1 { out.push(.Rect { x: it.x + edge, y: low - rh, w: right + 0.8 - it.x - edge, h: 0.15, fill: rule, turn }) }
+        }
+        for i in 0..n { out.push(.Rect { x: left + i.to_f64() * (cw + space), y: low, w: cw, h: 0.15, fill: rule, turn }) }
+    }
+    let foot = std.num.max(num * 0.72, 1.9)
+    line(fonts, plain, fit(fonts.all[plain], std.text.join(days, " · "), foot, it.x + it.w - edge - left), left, it.w, it.y + it.h - foot * 0.3, foot, .Left, quiet, turn, mut out)
+}
+
+/// From where to where letters cross a line `under` the baseline, with a little air on both sides.
+priv fn loops(f: leporello.font.Font, text: str, x: f64, size: f64, under: f64) -> Vec<(f64, f64)> {
+    let out: Vec<(f64, f64)> = []
+    let k = size / f.units
+    let at = x
+    let near = 0.0 - under / k
+    let band = f.units * 0.035
+    for ch in text.chars() {
+        let g = f.glyph(ch)
+        let path = svg.PathBuf { cmds: [] }
+        f.outline(g, mut path)
+        let lo: f64 = 1.0e9
+        let hi: f64 = -1.0e9
+        let deep: f64 = 0.0
+        let px: f64 = 0.0
+        let py: f64 = 0.0
+        for c in path.cmds {
+            let from = (px, py)
+            let mid: (f64, f64) = (0.0, 0.0)
+            let steps: u64 = 24
+            match c {
+                .Move { x: mx, y: my } => { px = mx; py = my; continue }
+                .Line { x: ex, y: ey } => { mid = ((px + ex) / 2.0, (py + ey) / 2.0); px = ex; py = ey }
+                .Quad { cx, cy, x: ex, y: ey } => { mid = (cx, cy); px = ex; py = ey }
+                .Cubic { c1x, c1y, x: ex, y: ey, .. } => { mid = (c1x, c1y); px = ex; py = ey }
+                .Close => continue
+            }
+            for i in 0..=steps {
+                let t = i.to_f64() / steps.to_f64()
+                let u = 1.0 - t
+                let sx = u * u * from.0 + 2.0 * u * t * mid.0 + t * t * px
+                let sy = u * u * from.1 + 2.0 * u * t * mid.1 + t * t * py
+                deep = std.num.min(deep, sy)
+                if std.f64.abs(sy - near) <= band { lo = std.num.min(lo, sx); hi = std.num.max(hi, sx) }
+            }
+        }
+        if deep < near - band && lo <= hi { out.push((at + lo * k - size * 0.05, at + hi * k + size * 0.05)) }
+        at += f.advance(g) * k
+    }
+    out
 }
 
 /// Twelve columns, one row per day.

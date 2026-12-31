@@ -250,6 +250,15 @@ priv fn calendar(mut p: leporello.Project, product: leporello.Product, good: Vec
     let span = if last.0 == p.year { "${p.year}" } else { "${p.year} / ${last.0}" }
     let name = if p.title.is_empty() { span } else { "${p.title}\n$span" }
     write(mut p, 0, 14.0, h * 0.84, w - 28.0, h * 0.13, name, std.num.clamp(w * 0.1, 14.0, 34.0), .Center, "#1f1f1f")
+    months(mut p, product, good, cover)
+}
+
+/// The twelve month pages, which are there but empty.
+priv fn months(mut p: leporello.Project, product: leporello.Product, good: Vec<leporello.Photo>, cover: u64) {
+    if p.design == "family" { planner(mut p, product, good, cover); return }
+    let w = product.w
+    let h = product.h
+    let b = product.bleed
     // A photo taken in May belongs on May; the sharpest of those wins.
     let used: Vec<u64> = [cover]
     let picks: Vec<u64> = Vec.filled<u64>(12, 0)
@@ -280,4 +289,82 @@ priv fn calendar(mut p: leporello.Project, product: leporello.Product, good: Vec
         let item = leporello.Item { id: p.take_id(), kind: .Month, x: m, y: top, w: w - 2.0 * m, h: h - top - 8.0, year: ym.0, month: ym.1 }
         p.pages[page].items.push(move item)
     }
+}
+
+/// Month pages with a row of photos above and a column for each person below.
+priv fn planner(mut p: leporello.Project, product: leporello.Product, good: Vec<leporello.Photo>, cover: u64) {
+    let w = product.w
+    let h = product.h
+    let b = product.bleed
+    let strips = strips(p, good, cover)
+    let wide = w > h
+    // The top stays free for the binding.
+    let y = if wide { h * 0.062 } else { h * 0.047 }
+    let tall = if wide { h * 0.2 } else { h * 0.225 }
+    let gap = w * 0.014
+    for k in 0u64..12 {
+        let n = strips[k].len()
+        let cw = (w + 2.0 * b - gap * (n - 1).to_f64()) / n.to_f64()
+        for i in 0..n { full(mut p, k + 1, strips[k][i], i.to_f64() * (cw + gap) - b, y, cw, tall) }
+        let ym = leporello.dates.month_after(p.year, p.month, k.to_i64())
+        let top = y + tall + h * 0.012
+        let item = leporello.Item { id: p.take_id(), kind: .Month, x: 0.0 - b, y: top, w: w + 2.0 * b, h: h - top - product.safe, font: "modern", year: ym.0, month: ym.1 }
+        p.pages[k + 1].items.push(move item)
+    }
+}
+
+/// Up to four photos for each month: its own first, then what is left goes where the fewest are.
+priv fn strips(p: leporello.Project, good: Vec<leporello.Photo>, cover: u64) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let used: Vec<u64> = [cover]
+    for k in 0i64..12 {
+        let m = leporello.dates.month_after(p.year, p.month, k).1
+        let own: Vec<leporello.Photo> = []
+        for g in good { if month_of(g.taken) == m && g.id != cover { own.push(g.clone()) } }
+        own.sort_by { a, b => if a.sharp > b.sharp { Ordering.Less } else if a.sharp < b.sharp { Ordering.Greater } else { Ordering.Equal } }
+        let ids: Vec<u64> = []
+        for g in own { if ids.len() < 4 { ids.push(g.id); used.push(g.id) } }
+        out.push(move ids)
+    }
+    for g in good {
+        if used.contains(g.id) { continue }
+        let least: u64 = 0
+        for k in 1u64..12 { if out[k].len() < out[least].len() { least = k } }
+        if out[least].len() >= 4 { break }
+        out[least].push(g.id)
+    }
+    // One photo across the whole strip would lose most of itself, so with few photos some appear twice.
+    let next: u64 = 0
+    for k in 0u64..12 {
+        let tries: u64 = 0
+        while out[k].len() < 2 && tries < good.len() {
+            let id = good[next % good.len()].id
+            next += 1
+            tries += 1
+            if !out[k].contains(id) { out[k].push(id) }
+        }
+        if out[k].is_empty() { out[k] = [0, 0, 0, 0] }
+        // In the order they were taken.
+        let sorted: Vec<u64> = []
+        for g in good { if out[k].contains(g.id) { sorted.push(g.id) } }
+        if !sorted.is_empty() { out[k] = move sorted }
+    }
+    out
+}
+
+/// Gives a calendar's months another design. The cover, colors, texts and shapes stay.
+pub fn restyle(mut p: leporello.Project, product: leporello.Product) {
+    if product.family != .WallCalendar || p.pages.len() != 13 { return }
+    let kept: Vec<Vec<leporello.Item>> = []
+    for i in 1u64..13 {
+        let mine: Vec<leporello.Item> = []
+        for it in p.pages[i].items { if it.kind == .Text || it.kind == .Shape { mine.push(it.clone()) } }
+        kept.push(move mine)
+        p.pages[i].items = []
+    }
+    let cover: u64 = 0
+    for it in p.pages[0].items { if it.kind == .Photo && cover == 0 { cover = it.photo } }
+    let good = choose(p.photos)
+    months(mut p, product, good, cover)
+    for i in 1u64..13 { for it in kept[i - 1] { p.pages[i].items.push(it.clone()) } }
 }

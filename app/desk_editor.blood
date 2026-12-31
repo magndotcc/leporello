@@ -494,8 +494,8 @@ priv fn ink_part(mut v: ui.View<Msg>, s: State, l: Look, now: str) {
 priv fn font_part(mut v: ui.View<Msg>, s: State, l: Look, it: leporello.Item) {
     head(mut v, "fh", s.t("Font", "Schrift"), l)
     let now: u64 = 0
-    for i in 0u64..5 { if leporello.font.FAMILIES[i] == it.font { now = i } }
-    choice(mut v, s, "font", [s.t("Plain", "Schlicht"), s.t("Classic", "Klassisch"), s.t("Elegant", "Elegant"), s.t("Modern", "Modern"), s.t("Handwriting", "Handschrift")], now) { i => Msg.Font(i) }
+    for i in 0u64..6 { if leporello.font.FAMILIES[i] == it.font { now = i } }
+    choice(mut v, s, "font", [s.t("Plain", "Schlicht"), s.t("Classic", "Klassisch"), s.t("Elegant", "Elegant"), s.t("Modern", "Modern"), s.t("Handwriting", "Handschrift"), s.t("Script", "Schreibschrift")], now) { i => Msg.Font(i) }
 }
 
 priv fn text_part(mut v: ui.View<Msg>, s: State, l: Look, it: leporello.Item) {

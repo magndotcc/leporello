@@ -30,6 +30,8 @@ pub enum Msg {
     Month { index: u64 }
     Year { step: i64 }
     CalendarLang { lang: str }
+    Design { family: bool }
+    People { change: ui.FieldChange }
     // Editor
     Tab { to: Tab }
     ShowPage { index: u64 }
@@ -122,7 +124,8 @@ pub enum Msg {
 
 @derive(std.Json)
 pub struct Settings {
-    pub lang: str = "en"
+    /// Empty until something is saved; then the computer's own language counts.
+    pub lang: str = ""
     pub dark: bool = false
     pub gelato_key: str = ""
     pub relay: str = ""
@@ -179,6 +182,9 @@ pub struct State {
     pub title: ui.TextField = ui.TextField {}
     pub land: str = ""
     pub month: i64 = 1
+    /// The family planner instead of the month grid, and the names for it, with commas.
+    pub family: bool = false
+    pub people: ui.TextField = ui.TextField {}
     /// Adding photos to the open project instead of starting a new one.
     pub adding: bool = false
     // Editor
@@ -316,6 +322,7 @@ pub fn State.browse(mut s: State, path: str) needs { std.sys.Fs } {
 pub fn open(home: str, user: str, year: i64, move fonts: leporello.font.Fonts) -> State needs { std.sys.Fs } {
     let s = State { home: home.clone(), user: user.clone(), year, fonts: move fonts }
     s.set = load_settings(home)
+    if s.set.lang.is_empty() { s.set.lang = "en" }
     s.agents = leporello.connect.found(user)
     let a = s.set.ship.clone()
     // The two keys start empty: they are never shown again once saved.
@@ -344,6 +351,7 @@ pub fn State.open_project(mut s: State, name: str) needs { std.sys.Fs } {
         s.tab = .Photos
         s.screen = .Editor
         s.title.set(p.title)
+        s.people.set(std.text.join(p.people, ", "))
         s.forget_pictures()
         s.forget_price()
         s.choices = []
@@ -488,6 +496,7 @@ priv fn State.after_change(mut s: State) needs { std.sys.Fs } {
 priv fn State.reload(mut s: State) needs { std.sys.Fs } {
     if (try leporello.store.load(s.home, s.name)) is .Ok(p) {
         s.p = p.clone()
+        if names(s.people.value) != p.people { s.people.set(std.text.join(p.people, ", ")) }
         s.merge = ""
         let ids = s.picked.clone()
         s.after_change()
@@ -875,12 +884,20 @@ pub fn state_name(code: str, lang: str) -> str {
 
 pub fn is_calendar(f: leporello.Family) -> bool { f == .WallCalendar || f == .DeskCalendar || f == .YearPlanner }
 
+/// "Anna, Ben" as single names. The planner has room for eight.
+pub fn names(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for n in text.split(",") { if !n.trim().is_empty() && out.len() < 8 { out.push(n.trim().clone()) } }
+    out
+}
+
 priv fn State.create(mut s: State) needs { std.sys.Fs } {
     let made = leporello.products()[s.product].clone()
     let a = leporello.ops.Args {
         title: .Some(s.title.value.clone()), product: .Some(made.id.clone()), lang: .Some(s.set.lang.clone())
         state: .Some(if is_calendar(made.family) { s.land.clone() } else { "" }), year: .Some(s.year), month: .Some(s.month)
     }
+    if made.family == .WallCalendar && s.family { a.design = .Some("family"); a.people = .Some(names(s.people.value)) }
     if !s.source.is_empty() { a.paths.push(s.source.clone()) }
     try {
         let done = leporello.ops.run(s.home, "create_project", std.json.encode(a), s.fonts, s.year)?
@@ -922,7 +939,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         }
         .Toggle { what } => s.open = if s.open == what { "" } else { what.clone() }
         .Shelf { index } => s.shelf = index
-        .PickProduct { index } => { s.product = index; s.adding = false; s.screen = .New; s.source = ""; s.note = ""; s.title.set(""); if s.folder.is_empty() { s.start_folder() } }
+        .PickProduct { index } => { s.product = index; s.adding = false; s.screen = .New; s.source = ""; s.note = ""; s.title.set(""); s.people.set(""); s.family = false; if s.folder.is_empty() { s.start_folder() } }
         .Open { index } => { if index < s.recent.len() { let n = s.recent[index].name.clone(); s.open_project(n) } }
         .AskRemove { index } => { s.doomed = index; s.open = "remove" }
         .Remove => {
@@ -967,6 +984,12 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         }
         .Month { index } => { s.open = ""; if s.screen == .Editor { s.act("update_project", leporello.ops.Args { month: .Some(index.to_i64() + 1) }) } else { s.month = index.to_i64() + 1 } }
         .Year { step } => { if s.screen == .Editor { let y = s.p.year + step; s.act("update_project", leporello.ops.Args { year: .Some(y) }) } else { s.year += step } }
+        .Design { family } => { if s.screen == .Editor { s.pick([]); s.act("update_project", leporello.ops.Args { design: .Some(if family { "family" } else { "grid" }) }); s.say("The months are laid out again. Undo brings the old pages back.", "Die Monate sind neu gestaltet. Rückgängig holt die alten Seiten zurück.") } else { s.family = family } }
+        .People { change } => {
+            let _ = s.people.apply_change(change)
+            let now = names(s.people.value)
+            if s.screen == .Editor && now != s.p.people { s.many([("update_project", leporello.ops.Args { people: .Some(now) })], "people") }
+        }
         .CalendarLang { lang } => s.act("update_project", leporello.ops.Args { lang: .Some(lang.clone()) })
         .Tab { to } => { s.tab = to; s.open = "" }
         .ShowPage { index } => { if index < s.p.pages.len() { if !s.slots().contains(index) { s.pan_x = 0.0; s.pan_y = 0.0; s.zoom = 1.0 }; s.page = index; s.pick([]); s.menu = .None; s.strip = 0 } }

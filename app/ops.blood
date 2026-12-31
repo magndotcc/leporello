@@ -26,6 +26,8 @@ pub struct Args {
     pub state: Option<str> = .None
     pub year: Option<i64> = .None
     pub month: Option<i64> = .None
+    pub design: Option<str> = .None
+    pub people: Option<Vec<str>> = .None
     pub paths: Vec<str> = []
     /// Page number, starting at 1.
     pub page: Option<u64> = .None
@@ -66,8 +68,8 @@ pub struct Args {
 
 const P: str = r#""project":{"type":"string","description":"Project name from list_projects"}"#
 const PAGE: str = r#""page":{"type":"integer","minimum":1,"description":"Page number, starting at 1. In a book, page 1 is the front cover and the last page is the back cover."}"#
-const LOOK: str = r##""x":{"type":"number","description":"mm from the page's left edge"},"y":{"type":"number","description":"mm from the top"},"w":{"type":"number","description":"mm"},"h":{"type":"number","description":"mm"},"turn":{"type":"number","description":"degrees clockwise"},"photo":{"type":"integer","description":"photo id, 0 for an empty frame"},"zoom":{"type":"number","minimum":1,"maximum":10,"description":"1 fills the frame"},"focus_x":{"type":"number","minimum":0,"maximum":1,"description":"which side stays visible when cropped, 0 left to 1 right"},"focus_y":{"type":"number","minimum":0,"maximum":1,"description":"0 top to 1 bottom"},"text":{"type":"string"},"font":{"type":"string","enum":["sans","serif","elegant","modern","handwriting"]},"size":{"type":"number","description":"text size in points"},"bold":{"type":"boolean"},"align":{"type":"string","enum":["left","center","right"]},"color":{"type":"string","description":"#rrggbb"},"border":{"type":"number","description":"mm, photo and shape"},"border_color":{"type":"string","description":"#rrggbb"},"year":{"type":"integer"},"month":{"type":"integer","minimum":1,"maximum":12}"##
-const SETUP: str = r#""title":{"type":"string"},"lang":{"type":"string","enum":["en","de"],"description":"language of month names and holidays"},"state":{"type":"string","description":"German state for public holidays: BW BY BE BB HB HH HE MV NI NW RP SL SN ST SH TH, or empty for none"},"year":{"type":"integer","description":"calendar's first year"},"month":{"type":"integer","minimum":1,"maximum":12,"description":"calendar's first month"}"#
+const LOOK: str = r##""x":{"type":"number","description":"mm from the page's left edge"},"y":{"type":"number","description":"mm from the top"},"w":{"type":"number","description":"mm"},"h":{"type":"number","description":"mm"},"turn":{"type":"number","description":"degrees clockwise"},"photo":{"type":"integer","description":"photo id, 0 for an empty frame"},"zoom":{"type":"number","minimum":1,"maximum":10,"description":"1 fills the frame"},"focus_x":{"type":"number","minimum":0,"maximum":1,"description":"which side stays visible when cropped, 0 left to 1 right"},"focus_y":{"type":"number","minimum":0,"maximum":1,"description":"0 top to 1 bottom"},"text":{"type":"string"},"font":{"type":"string","enum":["sans","serif","elegant","modern","handwriting","script"]},"size":{"type":"number","description":"text size in points"},"bold":{"type":"boolean"},"align":{"type":"string","enum":["left","center","right"]},"color":{"type":"string","description":"#rrggbb"},"border":{"type":"number","description":"mm, photo and shape"},"border_color":{"type":"string","description":"#rrggbb"},"year":{"type":"integer"},"month":{"type":"integer","minimum":1,"maximum":12}"##
+const SETUP: str = r#""title":{"type":"string"},"lang":{"type":"string","enum":["en","de"],"description":"language of month names and holidays"},"state":{"type":"string","description":"German state for public holidays: BW BY BE BB HB HH HE MV NI NW RP SL SN ST SH TH, or empty for none"},"year":{"type":"integer","description":"calendar's first year"},"month":{"type":"integer","minimum":1,"maximum":12,"description":"calendar's first month"},"design":{"type":"string","enum":["grid","family"],"description":"wall calendars: family has photos in a row, a line for each day and a column for each person. Changing it lays out the month pages again"},"people":{"type":"array","items":{"type":"string"},"description":"names above the columns of the family design, up to 8"}"#
 
 pub fn tools() -> Vec<ToolInfo> {
     [
@@ -77,7 +79,7 @@ pub fn tools() -> Vec<ToolInfo> {
         ToolInfo { name: "get_project", about: "Settings, photos and a summary of the pages. With `page`, everything on that page.", props: "$P,$PAGE", required: "\"project\"", reads: true },
         ToolInfo { name: "preview_page", about: "A picture of a page as it will be printed. Look at this after changing something.", props: "$P,$PAGE,\"width\":{\"type\":\"integer\",\"minimum\":100,\"maximum\":2400,\"description\":\"pixels, 900 if left out\"}", required: "\"project\",\"page\"", reads: true },
         ToolInfo { name: "check_project", about: "Finds what would print badly: photos with too few pixels, empty frames, missing files, text near the cut.", props: P.clone(), required: "\"project\"", reads: true },
-        ToolInfo { name: "update_project", about: "Change title, language, holidays or the calendar's first month.", props: "$P,$SETUP", required: "\"project\"" },
+        ToolInfo { name: "update_project", about: "Change title, language, holidays, the calendar's first month, its design or the people in it.", props: "$P,$SETUP", required: "\"project\"" },
         ToolInfo { name: "add_photos", about: "Add photo files or whole folders. They aren't placed on pages yet.", props: "$P,\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}", required: "\"project\",\"paths\"" },
         ToolInfo { name: "auto_layout", about: "Lay out all pages again from the project's photos. Replaces everything on the pages; undo brings it back.", props: P.clone(), required: "\"project\"" },
         ToolInfo { name: "arrange_page", about: "Put these photos on a page and divide it to fit them. Text and calendars stay. Raise `layout` for other arrangements, starting at 0, best fit first.", props: "$P,$PAGE,\"photos\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"description\":\"up to 9 photo ids, 0 for an empty frame; leave out to rearrange the ones there\"},\"full\":{\"type\":\"boolean\",\"description\":\"fill the page to its edges\"},\"gap\":{\"type\":\"number\",\"description\":\"mm between photos, 3 unless given\"},\"layout\":{\"type\":\"integer\",\"minimum\":0}", required: "\"project\",\"page\"" },
@@ -140,6 +142,17 @@ priv fn setup(mut p: leporello.Project, a: Args) fails { leporello.store.Refused
             it.month = ym.1
         } } }
     }
+    if a.people is .Some(names) {
+        if names.len() > 8 { fail no("A family planner has room for up to 8 people.") }
+        p.people = names.clone()
+    }
+    if a.design is .Some(d) {
+        if d != "grid" && d != "family" { fail no("`design` is grid or family.") }
+        let product = product_of(p)?
+        if d == "family" && product.family != .WallCalendar { fail no("The family design is for wall calendars.") }
+        let want = if d == "family" { d.clone() } else { "" }
+        if want != p.design { p.design = move want; leporello.layout.restyle(mut p, product) }
+    }
 }
 
 priv fn align_of(s: str) -> leporello.Align fails { leporello.store.Refused } {
@@ -165,7 +178,7 @@ priv fn look(mut it: leporello.Item, a: Args, p: leporello.Project, fonts: lepor
     if a.focus_x is .Some(v) { it.focus_x = number(v, 0.0, 1.0, "focus_x")? }
     if a.focus_y is .Some(v) { it.focus_y = number(v, 0.0, 1.0, "focus_y")? }
     if a.text is .Some(t) { it.text = t.clone() }
-    if a.font is .Some(f) { let known = false; for n in leporello.font.FAMILIES { if n == f { known = true } }; if !known { fail no("`font` is sans, serif, elegant, modern or handwriting.") }; it.font = f.clone() }
+    if a.font is .Some(f) { let known = false; for n in leporello.font.FAMILIES { if n == f { known = true } }; if !known { fail no("`font` is sans, serif, elegant, modern, handwriting or script.") }; it.font = f.clone() }
     if a.size is .Some(v) { it.size = number(v, 4.0, 400.0, "size")? }
     if a.bold is .Some(v) { it.bold = v }
     if a.align is .Some(s) { it.align = align_of(s)? }
@@ -276,7 +289,7 @@ struct ProjectRow { project: str, title: str, product: str, pages: u64, photos: 
 @derive(std.Json)
 struct PageRow { page: u64, photos: Vec<u64>, texts: Vec<str>, items: u64 }
 @derive(std.Json)
-struct Overview { project: str, title: str, product: str, lang: str, state: str, year: i64, month: i64, page_width_mm: f64, page_height_mm: f64, bleed_mm: f64, pages: Vec<PageRow>, photos: Vec<leporello.Photo> }
+struct Overview { project: str, title: str, product: str, lang: str, state: str, year: i64, month: i64, design: str, people: Vec<str>, page_width_mm: f64, page_height_mm: f64, bleed_mm: f64, pages: Vec<PageRow>, photos: Vec<leporello.Photo> }
 @derive(std.Json)
 struct Done { project: str, pages: u64, photos: u64, item: u64 = 0, skipped: Vec<str> = [] }
 @derive(std.Json)
@@ -297,7 +310,7 @@ priv fn overview(name: str, p: leporello.Project, product: leporello.Product) ->
         }
         rows.push(PageRow { page: i + 1, photos, texts, items: p.pages[i].items.len() })
     }
-    std.json.encode(Overview { project: name.clone(), title: p.title.clone(), product: p.product.clone(), lang: p.lang.clone(), state: p.state.clone(), year: p.year, month: p.month, page_width_mm: product.w, page_height_mm: product.h, bleed_mm: product.bleed, pages: rows, photos: p.photos.clone() })
+    std.json.encode(Overview { project: name.clone(), title: p.title.clone(), product: p.product.clone(), lang: p.lang.clone(), state: p.state.clone(), year: p.year, month: p.month, design: if p.design.is_empty() { "grid" } else { p.design.clone() }, people: p.people.clone(), page_width_mm: product.w, page_height_mm: product.h, bleed_mm: product.bleed, pages: rows, photos: p.photos.clone() })
 }
 
 pub fn preview(p: leporello.Project, i: u64, width: u64, fonts: leporello.font.Fonts) -> image.Image needs { std.sys.Fs } fails { leporello.store.Refused } {

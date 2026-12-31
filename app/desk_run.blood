@@ -23,10 +23,47 @@ priv fn turn(mut r: ui.app.Runner<ui.app.Main, Msg>, mut s: State) -> bool needs
     true
 }
 
+/// The language chosen while installing, or else the computer's own. Leporello speaks German and English.
+priv fn tongue(me: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+    let said = match std.os.target() {
+        .Windows => {
+            let chosen = (std.sys.Fs.read_text(std.path.join(leporello.store.around(me) ?? "", "language.txt")) ?? "").trim().clone()
+            if chosen.is_empty() { after(ask("reg", ["query", "HKCU\\Control Panel\\International", "/v", "LocaleName"]), "REG_SZ") } else { chosen }
+        }
+        .MacOs => after(ask("defaults", ["read", "-g", "AppleLanguages"]), "(")
+        _ => {
+            let found = ""
+            for name in ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG"] { if found.is_empty() { found = std.sys.Env.var(name) ?? "" } }
+            found
+        }
+    }
+    language(said)
+}
+
+/// "de" for "de-DE", "de_AT.UTF-8" and so on.
+pub fn language(tag: str) -> str {
+    let t = tag.replace("\"", " ").trim().lower()
+    if t == "de" || t.starts_with("de-") || t.starts_with("de_") || t.starts_with("de.") || t.starts_with("de:") || t.starts_with("de ") || t.starts_with("de,") { "de" } else { "en" }
+}
+
+/// What follows `mark` in a program's answer.
+pub fn after(text: str, mark: str) -> str { if (try text.find(mark)) is .Ok(i) { text[i + mark.len()..].trim().clone() } else { "" } }
+
+priv fn ask(program: str, args: Vec<str>) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.stdout = .Capture
+    cmd.stderr = .Null
+    std.sys.timeout(mut cmd, 3_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => { return "" } }
+    out.stdout.clone()
+}
+
 pub fn run(home: str, user: str, year: i64, move fonts: leporello.font.Fonts) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     {
         let s = open(home, user, year, move fonts)
         s.me = std.sys.Process.self_path() ?? ""
+        if load_settings(home).lang.is_empty() { s.set.lang = tongue(s.me); s.refresh() }
         let r = ui.app.Runner.open<ui.app.Main, Msg>()
         defer r.close()
         let seen = false
@@ -80,6 +117,11 @@ pub fn screens(home: str, user: str, year: i64, move fonts: leporello.font.Fonts
         shoot(mut r, mut s, std.path.join(dir, "new-book.png"), mut ok)
         for i in 0..leporello.products().len() { if leporello.products()[i].family == .WallCalendar { s.product = i } }
         shoot(mut r, mut s, std.path.join(dir, "new-calendar.png"), mut ok)
+        s.family = true
+        s.people.set("Anna, Ben, Clara")
+        s.set.lang = "de"
+        shoot(mut r, mut s, std.path.join(dir, "new-family.png"), mut ok)
+        s.set.lang = "en"
         s.screen = .Settings
         shoot(mut r, mut s, std.path.join(dir, "settings.png"), mut ok)
         if !ok { std.sys.Stdio.eprintln("Not every screen could be drawn. This needs a graphics driver."); return 1 }
