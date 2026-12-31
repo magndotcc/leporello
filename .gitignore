@@ -3,3 +3,5 @@ build/
 /leporello
 *.o
 pkg/ui/linux/wgpu/
+dist/
+smoke/

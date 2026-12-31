@@ -1,0 +1,112 @@
+# Builds, tests and packages Leporello on all three systems. A version tag also makes a draft release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+    branches: ["release-*"]
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  BLOOD: "0.0.23"
+  VERSION: "0.1.0"
+jobs:
+  linux:
+    # The oldest supported Ubuntu, so the program also starts on older systems.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler and libraries
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/llvm.asc >/dev/null
+          echo "deb http://apt.llvm.org/jammy/ llvm-toolchain-jammy-19 main" | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update -q
+          sudo apt-get install -qy clang-19 lld-19 libwayland-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libharfbuzz-dev libfontconfig-dev libfreetype-dev mesa-vulkan-drivers fonts-liberation libarchive-tools
+          echo "/usr/lib/llvm-19/bin" >> "$GITHUB_PATH"
+          curl -fsSLo "$RUNNER_TEMP/b.tgz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-linux-x86_64.tar.gz"
+          echo "22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a  $RUNNER_TEMP/b.tgz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/blood" && tar xzf "$RUNNER_TEMP/b.tgz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - name: Install with the script people use
+        run: ./install.sh
+      - run: cd app && blood test
+      - run: node --test relay/worker.test.mjs
+      - name: Draw every screen
+        run: python3 tools/smoke.py build/leporello
+      - name: Package
+        run: packaging/linux.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: dist/ }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens-linux, path: smoke/, if-no-files-found: ignore }
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler
+        run: |
+          curl -fsSLo "$RUNNER_TEMP/b.tgz" "https://github.com/anomalyco/blood/releases/download/v$BLOOD/blood-$BLOOD-macos-arm64.tar.gz"
+          echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $RUNNER_TEMP/b.tgz" | shasum -a 256 -c
+          mkdir "$RUNNER_TEMP/blood" && tar xzf "$RUNNER_TEMP/b.tgz" -C "$RUNNER_TEMP/blood"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - run: mkdir -p build && cd app && blood build --release -o ../build/leporello
+      - run: cd app && blood test
+      - name: Draw every screen
+        run: python3 tools/smoke.py build/leporello
+      - name: Package
+        run: packaging/mac.sh "$VERSION"
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: dist/ }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens-mac, path: smoke/, if-no-files-found: ignore }
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - run: git config --global core.autocrlf false; git config --global core.symlinks false
+      - uses: actions/checkout@v4
+      - name: Compiler and Windows SDK
+        run: |
+          $vs = & "C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          Import-Module (Join-Path $vs "Common7\Tools\Microsoft.VisualStudio.DevShell.dll")
+          $before = $env:PATH -split ';'
+          Enter-VsDevShell -VsInstallPath $vs -Arch amd64 -HostArch amd64 -SkipAutomaticLocation | Out-Null
+          foreach ($p in ($env:PATH -split ';')) { if ($p -and $before -notcontains $p) { $p >> $env:GITHUB_PATH } }
+          foreach ($v in "INCLUDE","LIB","LIBPATH","WindowsSdkDir","WindowsSDKVersion","VCToolsInstallDir") { "$v=$([Environment]::GetEnvironmentVariable($v))" >> $env:GITHUB_ENV }
+          clang --version
+          $zip = "$env:RUNNER_TEMP\b.zip"
+          curl.exe -fsSLo $zip "https://github.com/anomalyco/blood/releases/download/v$env:BLOOD/blood-$env:BLOOD-windows-x86_64.zip"
+          if ((Get-FileHash $zip).Hash -ne "5db3eb5c56217271f373b0000e5e6f8943a2eb22bf043af9d9da8aa95a2869dc") { throw "wrong file" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\blood"
+          "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
+          "BLOOD_STD_STORE=$env:RUNNER_TEMP\blood\share\blood\std-store" >> $env:GITHUB_ENV
+      - run: mkdir build | Out-Null; cd app; blood build --release -o ../build/leporello.exe; if ($LASTEXITCODE) { exit 1 }
+      - run: cd app; blood test; if ($LASTEXITCODE) { exit 1 }
+      - name: Draw every screen
+        run: python tools/smoke.py build/leporello.exe; if ($LASTEXITCODE) { exit 1 }
+      - name: Package
+        run: packaging/windows.ps1 $env:VERSION
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: dist/ }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens-windows, path: smoke/, if-no-files-found: ignore }
+  release:
+    needs: [linux, mac, windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: in }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          mkdir out && cp in/linux/* in/mac/* in/windows/* out/ && cd out && sha256sum * > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --draft --title "Leporello ${GITHUB_REF_NAME#v}" --generate-notes
