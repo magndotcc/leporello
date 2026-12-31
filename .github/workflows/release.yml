@@ -54,7 +54,7 @@ jobs:
           echo "f211878a859e2c230a952092a10b07979783afc18d68ab321f4ea927c3e34355  $RUNNER_TEMP/b.tgz" | shasum -a 256 -c
           mkdir "$RUNNER_TEMP/blood" && tar xzf "$RUNNER_TEMP/b.tgz" -C "$RUNNER_TEMP/blood"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
-      - run: mkdir -p build && cd app && blood build --release -o ../build/leporello
+      - run: blood pkg fetch && mkdir -p build && cd app && blood build --release -o ../build/leporello
       - run: cd app && blood test
       - name: Draw every screen
         run: python3 tools/smoke.py build/leporello
@@ -87,7 +87,7 @@ jobs:
           Expand-Archive $zip "$env:RUNNER_TEMP\blood"
           "$env:RUNNER_TEMP\blood\bin" >> $env:GITHUB_PATH
           "BLOOD_STD_STORE=$env:RUNNER_TEMP\blood\share\blood\std-store" >> $env:GITHUB_ENV
-      - run: mkdir build | Out-Null; cd app; blood build --release -o ../build/leporello.exe; if ($LASTEXITCODE) { exit 1 }
+      - run: blood pkg fetch; if ($LASTEXITCODE) { exit 1 }; mkdir build | Out-Null; cd app; blood build --release -o ../build/leporello.exe; if ($LASTEXITCODE) { exit 1 }
       - run: cd app; blood test; if ($LASTEXITCODE) { exit 1 }
       - name: Draw every screen
         run: python tools/smoke.py build/leporello.exe; if ($LASTEXITCODE) { exit 1 }

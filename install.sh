@@ -37,6 +37,7 @@ if [ ! -f pkg/ui/linux/wgpu/lib/libwgpu_native.a ]; then
 fi
 
 mkdir -p build "$bin" "$(dirname "$entry")" "$(dirname "$icon")"
+blood pkg fetch
 (cd app && blood build --release -o ../build/leporello)
 install -m 755 build/leporello "$bin/leporello"
 install -m 644 packaging/leporello.svg "$icon"
