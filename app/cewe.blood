@@ -191,7 +191,7 @@ pub fn open(path: str, home: str) -> Opened needs { std.sys.Fs } fails { leporel
     if whole { while std.sys.Fs.exists(dir) ?? false { dir = std.path.join(std.path.join(home, "imported"), "${leporello.store.name_for(title)}-$n"); n += 1 } }
     let data = if whole { unpack(path, dir)? } else { std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail no("Can't open $path.") } } }
     let album = read(data.view_of())?
-    let beside = std.path.parent(path) ?? "."
+    let beside = leporello.store.around(path) ?? "."
     let places: Vec<str> = if whole { [dir.clone()] } else { [std.path.join(beside, bare(album.folder)), std.path.join(beside, "${title}_mcf-Dateien"), beside.clone()] }
     build(album, title, places)?
 }

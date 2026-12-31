@@ -116,7 +116,8 @@ pub fn main() -> u8 {
 }
 
 priv fn user() -> str needs { std.sys.Env } fails { leporello.store.Refused } {
-    std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? { fail leporello.store.Refused { why: "There is no home folder." } }
+    let own: Option<str> = if std.os.target() is .Windows { std.sys.Env.var("USERPROFILE") } else { .None }
+    leporello.store.slashes(own ?? std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? { fail leporello.store.Refused { why: "There is no home folder." } })
 }
 
 priv fn window(home: str, year: i64) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { leporello.store.Refused, leporello.font.BadFont } {

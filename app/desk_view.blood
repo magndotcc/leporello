@@ -173,7 +173,7 @@ priv fn fresh(mut v: ui.View<Msg>, s: State, l: Look) {
         }
         v.col("folder", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(20.0) }) { mut v =>
             v.row("at", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                tool(mut v, "up", "up", s.t("Up one folder", "Ordner nach oben"), Look { panel: l.bg, ..l }, false, true, .Browse(std.path.parent(s.folder) ?? s.folder.clone()))
+                tool(mut v, "up", "up", s.t("Up one folder", "Ordner nach oben"), Look { panel: l.bg, ..l }, false, true, .Browse(leporello.store.around(s.folder) ?? s.folder.clone()))
                 words(mut v, "path", s.folder, 14.0, ui.FACE_MEDIUM, l.text)
                 let label = if s.adding { s.t("Add these photos", "Diese Fotos hinzufügen") } else if s.source == s.folder { s.t("Folder chosen", "Ordner gewählt") } else { s.t("Use this folder", "Diesen Ordner nehmen") }
                 button(mut v, "use", label, .Hug, l, s.source != s.folder && s.here > 0, .TakeFolder)

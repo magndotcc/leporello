@@ -37,7 +37,7 @@ pub fn way(me: str, user: str) -> Way needs { std.sys.Fs } {
             else if me.starts_with("/Volumes/") || me.contains("/AppTranslocation/") { .Page }
             else { .Itself }
         }
-        .Windows => { if std.sys.Fs.exists(std.path.join(std.path.parent(me) ?? "", "unins000.exe")) ?? false { .Itself } else { .Never } }
+        .Windows => { if std.sys.Fs.exists(std.path.join(leporello.store.around(me) ?? "", "unins000.exe")) ?? false { .Itself } else { .Never } }
         _ => {
             if me == std.path.join(user, ".local/bin/leporello") { .Itself }
             else if me == "/usr/bin/leporello" { .Page }
@@ -131,8 +131,9 @@ priv fn install(me: str, file: str, dir: str, version: str) needs { std.sys.Fs, 
         }
         .Windows => {
             // The installer moves running programs aside, so nothing has to be closed.
-            let folder = std.path.parent(me) ?? ""
-            let _ = run(file, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$folder"])?
+            let folder = leporello.store.around(me) ?? ""
+            let there = folder.replace("/", "\\")
+            let _ = run(file, ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=$there"])?
             if says(std.path.join(folder, "leporello.exe"))? != version { fail no("The new version didn't arrive.") }
         }
         _ => {

@@ -1125,7 +1125,7 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .Dark => { s.set.dark = !s.set.dark; s.keep_settings() }
         .Export { printer } => s.save_files(printer)
         .Printer { index } => { s.press = index; s.note = ""; s.files = []; s.find_papers() }
-        .ShowFiles => { if !s.files.is_empty() { let at = std.path.parent(s.files[0]) ?? s.files[0].clone(); s.browser(at) } }
+        .ShowFiles => { if !s.files.is_empty() { let at = leporello.store.around(s.files[0]) ?? s.files[0].clone(); s.browser(at) } }
         .ShowData => s.browser(s.home.clone())
         .Uploads { to } => { s.set.uploads = to.clone(); s.note = ""; s.forget_price(); s.keep_settings() }
         .OpenGelato => s.browser("https://dashboard.gelato.com")
@@ -1249,7 +1249,8 @@ fn State.start_folder(mut s: State) needs { std.sys.Fs } {
 
 priv fn State.browser(mut s: State, url: str) needs { std.sys.Process } {
     let cmd = match std.os.target() { .MacOs => std.sys.command("open"), .Windows => std.sys.command("explorer"), _ => std.sys.command("xdg-open") }
-    cmd.args.push(url.clone())
+    // Explorer only finds folders written with backslashes.
+    cmd.args.push(if std.os.target() is .Windows && !url.starts_with("https://") { url.replace("/", "\\") } else { url.clone() })
     let ok = try { let _ = std.sys.Process.run_status(cmd)?; true } catch { std.sys.IoError { .. } => false }
     if !ok { s.warn(url) }
 }

@@ -6,7 +6,19 @@ pub struct Refused { pub why: str }
 /// How many earlier versions of a project are kept.
 const KEEP: u64 = 60
 
-pub fn home() -> str needs { std.sys.Env } fails { Refused } {
+/// A path with the separators `std.path` understands. Windows takes both kinds.
+pub fn slashes(path: str) -> str { if std.os.target() is .Windows { path.replace("\\", "/") } else { path.clone() } }
+
+/// The folder around `path`. A bare drive needs its slash, or Windows takes it for the current folder.
+pub fn around(path: str) -> Option<str> {
+    let up = std.path.parent(slashes(path)) ?? { return .None }
+    if up.is_empty() { .None } else if up.ends_with(":") { .Some("$up/") } else { .Some(up) }
+}
+
+/// Where projects and settings are kept.
+pub fn home() -> str needs { std.sys.Env } fails { Refused } { slashes(place()?) }
+
+priv fn place() -> str needs { std.sys.Env } fails { Refused } {
     if std.sys.Env.var("LEPORELLO_HOME") is .Some(dir) { if !dir.is_empty() { return dir } }
     match std.os.target() {
         .Windows => { if std.sys.Env.var("LOCALAPPDATA") is .Some(d) { return std.path.join(d, "Leporello") } }

@@ -18,3 +18,10 @@ test "a program that isn't installed is left alone" {
         assert bundle("/usr/bin/leporello").is_empty()
     }
 }
+
+test "the folder around a path" {
+    assert leporello.store.around("/home/a/b.pdf") == .Some("/home/a") && leporello.store.around("/").is_none()
+    if std.os.target() is .Windows {
+        assert leporello.store.around("C:\\Users\\a") == .Some("C:/Users") && leporello.store.around("C:/Users") == .Some("C:/") && leporello.store.around("C:/").is_none()
+    }
+}
