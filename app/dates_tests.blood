@@ -1,0 +1,57 @@
+namespace leporello.dates
+
+priv fn on(y: i64, state: str, name: str) -> str {
+    for h in holidays(y, state) {
+        if h.de == name { return "${h.date.m}-${h.date.d}" }
+    }
+    "none"
+}
+
+test "days round trip across leap years and centuries" {
+    assert to_days(Date { y: 1970, m: 1, d: 1 }) == 0
+    let n: i64 = -40000
+    while n < 60000 {
+        assert to_days(from_days(n)) == n
+        n += 37
+    }
+}
+
+test "weekdays and month lengths" {
+    assert weekday(Date { y: 2026, m: 12, d: 31 }) == 3
+    assert weekday(Date { y: 2027, m: 1, d: 1 }) == 4
+    assert month_len(2027, 2) == 28
+    assert month_len(2028, 2) == 29
+    assert month_len(2100, 2) == 28
+    assert month_len(2027, 12) == 31
+    let next = month_after(2027, 9, 11)
+    assert next.0 == 2028 && next.1 == 8
+}
+
+test "easter against published dates" {
+    assert easter(2024) == Date { y: 2024, m: 3, d: 31 }
+    assert easter(2025) == Date { y: 2025, m: 4, d: 20 }
+    assert easter(2026) == Date { y: 2026, m: 4, d: 5 }
+    assert easter(2027) == Date { y: 2027, m: 3, d: 28 }
+    assert easter(2038) == Date { y: 2038, m: 4, d: 25 }
+}
+
+test "holidays differ by state" {
+    assert on(2027, "BY", "Fronleichnam") == "5-27"
+    assert on(2027, "BE", "Fronleichnam") == "none"
+    assert on(2027, "BE", "Internationaler Frauentag") == "3-8"
+    assert on(2027, "SN", "Buß- und Bettag") == "11-17"
+    assert on(2026, "SN", "Buß- und Bettag") == "11-18"
+    assert on(2028, "SN", "Buß- und Bettag") == "11-22"
+    assert on(2017, "BY", "Reformationstag") == "10-31"
+    assert on(2027, "BY", "Reformationstag") == "none"
+    assert on(2028, "BE", "Jahrestag des Volksaufstandes") == "6-17"
+    assert on(2027, "HH", "Pfingstmontag") == "5-17"
+}
+
+test "every state has the nine nationwide holidays in order" {
+    for s in STATES {
+        let hs = holidays(2027, s)
+        assert hs.len() >= 9
+        for i in 1..hs.len() { assert to_days(hs[i - 1].date) < to_days(hs[i].date) }
+    }
+}

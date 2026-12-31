@@ -1,0 +1,280 @@
+/// Arranges photos: which ones to use, which page they go on, and how a page is divided.
+namespace leporello.layout
+
+@derive(Copy, Show)
+pub struct Rect { pub x: f64, pub y: f64, pub w: f64, pub h: f64 }
+
+/// Splits `shapes` (width ÷ height) into lines of `counts` and returns the cells, filling `w` × `h`.
+priv fn lines(shapes: [f64], counts: Vec<u64>, w: f64, h: f64, gap: f64) -> (Vec<Rect>, f64) {
+    let heights: Vec<f64> = []
+    let natural: f64 = 0.0
+    let at: u64 = 0
+    for c in counts {
+        let sum: f64 = 0.0
+        for i in at..at + c { sum += shapes[i] }
+        let lh = (w - gap * (c - 1).to_f64()) / sum
+        heights.push(lh)
+        natural += lh
+        at += c
+    }
+    let room = h - gap * (counts.len() - 1).to_f64()
+    let k = room / natural
+    let out: Vec<Rect> = []
+    let y: f64 = 0.0
+    at = 0
+    for r in 0..counts.len() {
+        let c = counts[r]
+        let lh = heights[r] * k
+        let x: f64 = 0.0
+        for i in at..at + c {
+            let cw = shapes[i] * heights[r]
+            out.push(Rect { x, y, w: cw, h: lh })
+            x += cw + gap
+        }
+        y += lh + gap
+        at += c
+    }
+    // How far every photo is from its own shape; 1 means nothing is cut off.
+    (move out, if k > 1.0 { k } else { 1.0 / k })
+}
+
+/// Every way to divide the photos over a page, with the least cropping first.
+pub fn options(shapes: Vec<f64>, w: f64, h: f64, gap: f64) -> Vec<Vec<Rect>> {
+    let n = shapes.len()
+    let found: Vec<(f64, Vec<Rect>)> = []
+    if n == 0 || n > 9 { return [] }
+    let flipped: Vec<f64> = []
+    for s in shapes { flipped.push(1.0 / s) }
+    // Each bit says whether a new line starts after that photo.
+    for bits in 0u64..(1u64 << (n - 1)) {
+        let counts: Vec<u64> = []
+        let run: u64 = 1
+        for i in 0..n - 1 {
+            if (bits >> i) & 1 == 1 { counts.push(run); run = 1 } else { run += 1 }
+        }
+        counts.push(run)
+        let rows = lines(shapes, counts, w, h, gap)
+        found.push((rows.1, rows.0.clone()))
+        if n > 1 {
+            let cols = lines(flipped, counts, h, w, gap)
+            let turned: Vec<Rect> = []
+            for r in cols.0 { turned.push(Rect { x: r.y, y: r.x, w: r.h, h: r.w }) }
+            found.push((cols.1, move turned))
+        }
+    }
+    found.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else { Ordering.Equal } }
+    let out: Vec<Vec<Rect>> = []
+    for f in found { out.push(f.1.clone()) }
+    out
+}
+
+priv fn shape(p: leporello.Photo) -> f64 { if p.h == 0 { 1.0 } else { std.num.clamp(p.w.to_f64() / p.h.to_f64(), 0.4, 2.5) } }
+
+/// Puts photos on a page in place of the ones already there. `pick` chooses among the layouts.
+pub fn fill(mut p: leporello.Project, page: u64, ids: Vec<u64>, area: Rect, gap: f64, pick: u64) {
+    let shapes: Vec<f64> = []
+    for id in ids { shapes.push(if p.photo_index(id) is .Some(i) { shape(p.photos[i]) } else { 1.5 }) }
+    let all = options(shapes, area.w, area.h, gap)
+    let kept: Vec<leporello.Item> = []
+    for it in p.pages[page].items { if it.kind != .Photo { kept.push(it.clone()) } }
+    let items: Vec<leporello.Item> = []
+    if !all.is_empty() {
+        let cells = all[pick % all.len()].clone()
+        for i in 0..cells.len() {
+            let c = cells[i]
+            items.push(leporello.Item { id: p.take_id(), kind: .Photo, x: area.x + c.x, y: area.y + c.y, w: c.w, h: c.h, photo: ids[i] })
+        }
+    }
+    // Photos go underneath text and calendars.
+    items.append_move(move kept)
+    p.pages[page].items = move items
+}
+
+/// Good photos in the order they were taken, without near-copies and blurred shots.
+pub fn choose(photos: Vec<leporello.Photo>) -> Vec<leporello.Photo> {
+    let all = photos.clone()
+    all.sort_by { a, b => match a.taken.cmp(b.taken) { .Equal => a.path.cmp(b.path), other => other } }
+    let once: Vec<leporello.Photo> = []
+    for p in all {
+        let same = false
+        // Compare with the last few only: a similar view days later is a different memory.
+        let from = if once.len() > 4 { once.len() - 4 } else { 0 }
+        for i in from..once.len() {
+            let near = p.taken == 0 || once[i].taken == 0 || p.taken - once[i].taken <= 20
+            if !same && near && leporello.photo.apart(once[i].look, p.look) <= 6 {
+                same = true
+                if p.sharp > once[i].sharp { once[i] = p.clone() }
+            }
+        }
+        if !same { once.push(p.clone()) }
+    }
+    if once.len() < 8 { return once }
+    let levels: Vec<f64> = []
+    for p in once { levels.push(p.sharp) }
+    levels.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    // Blurred means far below what's normal for this set of photos.
+    let floor = levels[levels.len() / 2] * 0.04
+    let out: Vec<leporello.Photo> = []
+    for p in once { if p.sharp >= floor { out.push(p.clone()) } }
+    out
+}
+
+/// Where each page's photos start in the list. Prefers to turn the page where a new event starts.
+pub fn spread(taken: Vec<i64>, pages: u64) -> Vec<u64> {
+    let n = taken.len()
+    let cuts: Vec<u64> = [0]
+    for i in 1..pages {
+        let want = i * n / pages
+        let best = want
+        for c in [want, want + 1, if want > 0 { want - 1 } else { 0 }] {
+            if c > cuts[i - 1] && c < n && c > 0 && taken[c] - taken[c - 1] > 4 * 3600 { best = c; break }
+        }
+        cuts.push(std.num.max(best, cuts[i - 1]))
+    }
+    cuts.push(n)
+    cuts
+}
+
+/// The best photo for a cover: sharp, and close to the page's own shape.
+priv fn star(photos: Vec<leporello.Photo>, w: f64, h: f64) -> u64 {
+    let id: u64 = 0
+    let top: f64 = -1.0
+    for p in photos {
+        let r = shape(p) / (w / h)
+        let fit = if r > 1.0 { 1.0 / r } else { r }
+        let score = fit * fit * std.f64.sqrt(p.sharp + 1.0)
+        if score > top { top = score; id = p.id }
+    }
+    id
+}
+
+priv fn month_of(taken: i64) -> i64 { if taken == 0 { 0 } else { leporello.dates.from_days(taken / 86400).m } }
+
+priv fn full(mut p: leporello.Project, page: u64, id: u64, x: f64, y: f64, w: f64, h: f64) {
+    let item = leporello.Item { id: p.take_id(), kind: .Photo, x, y, w, h, photo: id }
+    p.pages[page].items.push(move item)
+}
+
+/// Builds every page from the photos in the project. Replaces what was there.
+pub fn draft(mut p: leporello.Project, product: leporello.Product) {
+    let good = choose(p.photos)
+    p.pages = []
+    let w = product.w
+    let h = product.h
+    let b = product.bleed
+    match product.family {
+        .Book => book(mut p, product, good)
+        .WallCalendar | .DeskCalendar => calendar(mut p, product, good)
+        .YearPlanner => {
+            add_page(mut p)
+            let strip = h * 0.27
+            let ids: Vec<u64> = []
+            for g in good { if ids.len() < 4 { ids.push(g.id) } }
+            if ids.is_empty() { ids.push(0) }
+            fill(mut p, 0, ids, Rect { x: 0.0 - b, y: 0.0 - b, w: w + 2.0 * b, h: strip + b }, 2.0, 0)
+            let top = strip + 10.0
+            let item = leporello.Item { id: p.take_id(), kind: .Year, x: 12.0, y: top, w: w - 24.0, h: h - top - 10.0, year: p.year, month: p.month }
+            p.pages[0].items.push(move item)
+        }
+        .Card => {
+            for _i in 0u64..4 { add_page(mut p) }
+            full(mut p, 0, star(good, w, h), 0.0 - b, 0.0 - b, w + 2.0 * b, h + 2.0 * b)
+            write(mut p, 2, 16.0, h * 0.4, w - 32.0, 40.0, "", 14.0, .Center, "#1f1f1f")
+        }
+        .Postcard => {
+            for _i in 0u64..2 { add_page(mut p) }
+            full(mut p, 0, star(good, w, h), 0.0 - b, 0.0 - b, w + 2.0 * b, h + 2.0 * b)
+            write(mut p, 1, 10.0, 14.0, w / 2.0 - 16.0, h - 28.0, "", 11.0, .Left, "#1f1f1f")
+        }
+        .Poster => {
+            add_page(mut p)
+            let ids: Vec<u64> = []
+            for g in good { if ids.len() < 9 { ids.push(g.id) } }
+            if ids.len() < 2 { full(mut p, 0, star(good, w, h), 0.0 - b, 0.0 - b, w + 2.0 * b, h + 2.0 * b) }
+            else { fill(mut p, 0, ids, Rect { x: 15.0, y: 15.0, w: w - 30.0, h: h - 30.0 }, 4.0, 0) }
+        }
+    }
+}
+
+pub fn add_page(mut p: leporello.Project) { let id = p.take_id(); p.pages.push(leporello.Page { id }) }
+
+priv fn write(mut p: leporello.Project, page: u64, x: f64, y: f64, w: f64, h: f64, text: str, size: f64, align: leporello.Align, color: str) {
+    let item = leporello.Item { id: p.take_id(), kind: .Text, x, y, w, h, text: text.clone(), size, align, color: color.clone(), font: "serif" }
+    p.pages[page].items.push(move item)
+}
+
+/// The photo area of an ordinary page.
+pub fn inside(product: leporello.Product) -> Rect {
+    let m = std.num.clamp(product.w * 0.06, 9.0, 18.0)
+    Rect { x: m, y: m, w: product.w - 2.0 * m, h: product.h - 2.0 * m }
+}
+
+priv fn book(mut p: leporello.Project, product: leporello.Product, good: Vec<leporello.Photo>) {
+    let w = product.w
+    let h = product.h
+    let b = product.bleed
+    let inner = product.fit_pages((good.len() * 2 + 4) / 5)
+    for _i in 0..inner + 2 { add_page(mut p) }
+    let title_h = h * 0.2
+    full(mut p, 0, star(good, w, h - title_h), 0.0 - b, 0.0 - b, w + 2.0 * b, h - title_h + b)
+    write(mut p, 0, 14.0, h - title_h * 0.72, w - 28.0, title_h * 0.5, p.title.clone(), std.num.clamp(w * 0.13, 18.0, 34.0), .Center, "#1f1f1f")
+    let taken: Vec<i64> = []
+    for g in good { taken.push(g.taken) }
+    let cuts = spread(taken, inner)
+    let area = inside(product)
+    for i in 0..inner {
+        let ids: Vec<u64> = []
+        for k in cuts[i]..cuts[i + 1] { if ids.len() < 9 { ids.push(good[k].id) } }
+        if ids.len() == 1 {
+            let s = shape(good[cuts[i]]) / (w / h)
+            // A lone photo that nearly has the page's shape fills it to the edges.
+            if s > 0.8 && s < 1.25 { full(mut p, i + 1, ids[0], 0.0 - b, 0.0 - b, w + 2.0 * b, h + 2.0 * b); continue }
+            let ph = std.num.min(area.h, area.w / shape(good[cuts[i]]))
+            let pw = ph * shape(good[cuts[i]])
+            full(mut p, i + 1, ids[0], (w - pw) / 2.0, (h - ph) / 2.0, pw, ph)
+        } else if !ids.is_empty() { fill(mut p, i + 1, ids, area, 3.0, 0) }
+    }
+}
+
+priv fn calendar(mut p: leporello.Project, product: leporello.Product, good: Vec<leporello.Photo>) {
+    let w = product.w
+    let h = product.h
+    let b = product.bleed
+    for _i in 0u64..13 { add_page(mut p) }
+    let cover = star(good, w, h * 0.8)
+    full(mut p, 0, cover, 0.0 - b, 0.0 - b, w + 2.0 * b, h * 0.8 + b)
+    let last = leporello.dates.month_after(p.year, p.month, 11)
+    let span = if last.0 == p.year { "${p.year}" } else { "${p.year} / ${last.0}" }
+    let name = if p.title.is_empty() { span } else { "${p.title}\n$span" }
+    write(mut p, 0, 14.0, h * 0.84, w - 28.0, h * 0.13, name, std.num.clamp(w * 0.1, 14.0, 34.0), .Center, "#1f1f1f")
+    // A photo taken in May belongs on May; the sharpest of those wins.
+    let used: Vec<u64> = [cover]
+    let picks: Vec<u64> = Vec.filled<u64>(12, 0)
+    for k in 0u64..12 {
+        let m = leporello.dates.month_after(p.year, p.month, k.to_i64()).1
+        let best: f64 = -1.0
+        for g in good { if month_of(g.taken) == m && !used.contains(g.id) && g.sharp > best { best = g.sharp; picks[k] = g.id } }
+        if picks[k] != 0 { used.push(picks[k]) }
+    }
+    let rest: Vec<u64> = []
+    for g in good { if !used.contains(g.id) { rest.push(g.id) } }
+    let free: u64 = 0
+    for k in 0u64..12 { if picks[k] == 0 { free += 1 } }
+    let taken: u64 = 0
+    for k in 0u64..12 {
+        if picks[k] == 0 && !rest.is_empty() && taken < rest.len() {
+            picks[k] = rest[if rest.len() > free { taken * rest.len() / free } else { taken }]
+            taken += 1
+        }
+    }
+    let photo_h = if w > h { h * 0.56 } else { h * 0.55 }
+    for k in 0u64..12 {
+        let ym = leporello.dates.month_after(p.year, p.month, k.to_i64())
+        let page = k + 1
+        full(mut p, page, picks[k], 0.0 - b, 0.0 - b, w + 2.0 * b, photo_h + b)
+        let m = std.num.clamp(w * 0.055, 9.0, 16.0)
+        let top = photo_h + h * 0.025
+        let item = leporello.Item { id: p.take_id(), kind: .Month, x: m, y: top, w: w - 2.0 * m, h: h - top - 8.0, year: ym.0, month: ym.1 }
+        p.pages[page].items.push(move item)
+    }
+}

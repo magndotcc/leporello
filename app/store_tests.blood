@@ -1,0 +1,26 @@
+namespace leporello.store
+
+test "names are safe as file names" {
+    assert name_for("Sommer in Südtirol 2026!") == "sommer-in-suedtirol-2026"
+    assert name_for("../../etc/passwd") == "etc-passwd"
+    assert name_for("???") == "project"
+    assert !valid_name("../x") && !valid_name("") && !valid_name("A") && valid_name("a-1")
+}
+
+test "changes are saved, numbered and can be undone" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let home = t.path().clone()
+        let name = create(home, leporello.Project { title: "Trip", product: "wall-a4" })?
+        assert create(home, leporello.Project { title: "Trip", product: "wall-a4" })? == "trip-2"
+        let p = change<Refused>(home, name, { mut p => p.title = "Other" })?
+        assert p.rev == 2 && load(home, name)?.title == "Other"
+        let back = undo(home, name)?
+        assert back.title == "Trip" && back.rev == 3
+        assert (try undo(home, name)).is_err()
+        assert list(home).len() == 2
+        remove(home, name)?
+        assert list(home).len() == 1
+    }
+}

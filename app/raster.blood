@@ -1,0 +1,140 @@
+/// Draws a page to pixels, for previews.
+namespace leporello.raster
+
+/// Photos already decoded upright, by id.
+pub struct Shots { pub ids: Vec<u64> = [], pub images: Vec<image.Image> = [] }
+
+/// Decodes every photo the marks use, with `px` pixels for `mm` millimetres.
+pub fn shots(marks: Vec<leporello.scene.Mark>, photos: Vec<leporello.Photo>, px_per_mm: f64) -> Shots needs { std.sys.Fs } {
+    let out = Shots {}
+    for m in marks {
+        if m is .Photo { photo, w, h, u0, v0, u1, v1, .. } {
+            if out.ids.contains(photo) { continue }
+            for p in photos { if p.id == photo {
+                let long = std.num.max(w / (u1 - u0), h / (v1 - v0)) * px_per_mm
+                let max = std.num.clamp(long.to_u64() + 1, 32, 6000)
+                let data = std.sys.Fs.read(p.path) ?? []
+                if data.len() > 16 {
+                    let im = try leporello.photo.load(data, p.orient, max)
+                    if move im is .Ok(good) { out.ids.push(photo); out.images.push(move good) }
+                }
+            } }
+        }
+    }
+    out
+}
+
+priv fn around(t: leporello.scene.Turn, k: f64, shift: f64) -> svg.Transform {
+    let r = t.deg * 3.141592653589793 / 180.0
+    let s = std.f64.sin(r)
+    let c = std.f64.cos(r)
+    let e = t.cx - c * t.cx + s * t.cy + shift
+    let f = t.cy - s * t.cx - c * t.cy + shift
+    svg.Transform { a: c * k, b: s * k, c: (0.0 - s) * k, d: c * k, e: e * k, f: f * k }
+}
+
+/// `m` after moving to (`x`, `y`) and scaling: used for glyphs, whose y points up.
+priv fn placed(m: svg.Transform, x: f64, y: f64, sx: f64, sy: f64) -> svg.Transform {
+    svg.Transform { a: m.a * sx, b: m.b * sx, c: m.c * sy, d: m.d * sy, e: m.a * x + m.c * y + m.e, f: m.b * x + m.d * y + m.f }
+}
+
+priv fn paint(c: leporello.scene.Rgb) -> u32 { svg.pack_premul_rgba(svg.rgba(c.r, c.g, c.b, 255)) }
+
+/// The page `w` × `h` mm plus `bleed` on every side, at `k` pixels per millimetre.
+pub fn draw(marks: Vec<leporello.scene.Mark>, shots: Shots, fonts: leporello.font.Fonts, w: f64, h: f64, bleed: f64, k: f64) -> image.Image fails { svg.Error } {
+    let pw = std.num.max(std.f64.round((w + 2.0 * bleed) * k).to_u64(), 1)
+    let ph = std.num.max(std.f64.round((h + 2.0 * bleed) * k).to_u64(), 1)
+    let canvas = svg.canvas_try_new(pw, ph)?
+    svg.canvas_clear(mut canvas, 0xffffffff)
+    let scratch = svg.raster_scratch_new(pw, ph)
+    let path = svg.path_buf_new(256)
+    for m in marks {
+        match m {
+            .Rect { x, y, w, h, fill, turn } => {
+                path.clear()
+                svg.build_rect_path(mut path, x, y, w, h, 0.0, 0.0)
+                svg.raster_fill_solid(mut canvas, path, around(turn, k, bleed), .NonZero, paint(fill), mut scratch)
+            }
+            .Empty { x, y, w, h, turn } => {
+                path.clear()
+                svg.build_rect_path(mut path, x, y, w, h, 0.0, 0.0)
+                svg.raster_fill_solid(mut canvas, path, around(turn, k, bleed), .NonZero, svg.pack_premul_rgba(svg.rgba(222, 222, 222, 255)), mut scratch)
+            }
+            .Text { x, y, size, font, text, ink, turn } => {
+                let f = fonts.all[font].clone()
+                let base = around(turn, k, bleed)
+                let scale = size / f.units
+                let at = x
+                for c in text.chars() {
+                    let g = f.glyph(c)
+                    path.clear()
+                    f.outline(g, mut path)
+                    if !path.is_empty() {
+                        svg.raster_fill_solid(mut canvas, path, placed(base, at, y, scale, 0.0 - scale), .NonZero, paint(ink), mut scratch)
+                    }
+                    at += f.advance(g) * scale
+                }
+            }
+            .Photo { x, y, w, h, photo, u0, v0, u1, v1, turn } => {
+                for i in 0..shots.ids.len() {
+                    if shots.ids[i] == photo {
+                        place(mut canvas, shots.images[i], around(turn, k, bleed), [x, y, w, h], [u0, v0, u1, v1])
+                    }
+                }
+            }
+        }
+    }
+    let s = svg.canvas_into_surface(move canvas)
+    image.Image { w: pw.to_u32(), h: ph.to_u32(), pixels: move s.pixels }
+}
+
+priv fn place(mut canvas: svg.Canvas, im: view image.Image, tf: svg.Transform, box: [f64; 4], uv: [f64; 4]) {
+    let .Some(back) = tf.invert() else { return }
+    let x0 = 1.0e12
+    let y0 = 1.0e12
+    let x1 = -1.0e12
+    let y1 = -1.0e12
+    for c in [(0.0f64, 0.0f64), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        let p = tf.apply(box[0] + c.0 * box[2], box[1] + c.1 * box[3])
+        x0 = std.num.min(x0, p.x); x1 = std.num.max(x1, p.x)
+        y0 = std.num.min(y0, p.y); y1 = std.num.max(y1, p.y)
+    }
+    let left = std.num.clamp(std.f64.floor(x0), 0.0, canvas.width.to_f64()).to_u64()
+    let right = std.num.clamp(std.f64.ceil(x1), 0.0, canvas.width.to_f64()).to_u64()
+    let top = std.num.clamp(std.f64.floor(y0), 0.0, canvas.height.to_f64()).to_u64()
+    let bottom = std.num.clamp(std.f64.ceil(y1), 0.0, canvas.height.to_f64()).to_u64()
+    let iw = im.w.to_u64()
+    let ih = im.h.to_u64()
+    if iw == 0 || ih == 0 { return }
+    let src = im.pixels.view_of()
+    for py in top..bottom {
+        for px in left..right {
+            let p = back.apply(px.to_f64() + 0.5, py.to_f64() + 0.5)
+            let s = (p.x - box[0]) / box[2]
+            let t = (p.y - box[1]) / box[3]
+            if s < 0.0 || s >= 1.0 || t < 0.0 || t >= 1.0 { continue }
+            let fx = std.num.clamp((uv[0] + s * (uv[2] - uv[0])) * iw.to_f64() - 0.5, 0.0, (iw - 1).to_f64())
+            let fy = std.num.clamp((uv[1] + t * (uv[3] - uv[1])) * ih.to_f64() - 0.5, 0.0, (ih - 1).to_f64())
+            let ix = fx.to_u64()
+            let iy = fy.to_u64()
+            let ax = fx - ix.to_f64()
+            let ay = fy - iy.to_f64()
+            let jx = std.num.min(ix + 1, iw - 1)
+            let jy = std.num.min(iy + 1, ih - 1)
+            let to = (py * canvas.width + px) * 4
+            let a = (iy * iw + ix) * 4
+            let b = (iy * iw + jx) * 4
+            let c = (jy * iw + ix) * 4
+            let d = (jy * iw + jx) * 4
+            let alpha = src[a + 3].to_f64() / 255.0
+            for n in 0u64..3 {
+                let up = src[a + n].to_f64() * (1.0 - ax) + src[b + n].to_f64() * ax
+                let dn = src[c + n].to_f64() * (1.0 - ax) + src[d + n].to_f64() * ax
+                let v = up * (1.0 - ay) + dn * ay
+                let under = canvas.pixels[to + n].to_f64()
+                canvas.pixels[to + n] = std.f64.round(v * alpha + under * (1.0 - alpha)).to_u8()
+            }
+            canvas.pixels[to + 3] = 255
+        }
+    }
+}

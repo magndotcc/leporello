@@ -1,0 +1,36 @@
+namespace leporello.font
+
+test "bundled fonts cover what a German calendar needs" {
+    let fonts = Fonts.load()?
+    assert fonts.all.len() == 4
+    for f in fonts.all {
+        assert f.units == 1000.0
+        for c in "ÄÖÜäöüßéèçñ€„“–…0123456789".chars() { assert f.glyph(c) != 0 }
+        assert f.glyph(0x4e2d) == 0
+    }
+}
+
+test "widths add up and wrapping respects the limit" {
+    let fonts = Fonts.load()?
+    let f = fonts.all[0].clone()
+    let one = f.width("a", 10.0)
+    assert one > 4.0 && one < 7.0
+    assert std.f64.abs(f.width("aaa", 10.0) - one * 3.0) < 0.0001
+    let lines = f.wrap("one two three four five six", 10.0, 60.0)
+    assert lines.len() > 1
+    for l in lines { assert f.width(l, 10.0) <= 60.0 }
+    assert f.wrap("a\nb", 10.0, 100.0).len() == 2
+}
+
+test "outlines exist, including letters built from parts" {
+    let fonts = Fonts.load()?
+    let f = fonts.all[0].clone()
+    let path = svg.path_buf_new(64)
+    f.outline(f.glyph(0xc4), mut path)
+    let box = svg.path_bbox(path)
+    assert box.valid
+    assert box.max_y > 800.0 && box.min_y >= -20.0
+    let blank = svg.path_buf_new(4)
+    f.outline(f.glyph(32), mut blank)
+    assert blank.is_empty()
+}

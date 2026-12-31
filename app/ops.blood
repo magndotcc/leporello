@@ -1,0 +1,464 @@
+/// Everything that can be done to a project, by name. The command line, the background service and
+/// MCP all call `run`, so they can do exactly the same things.
+namespace leporello.ops
+
+pub struct ToolInfo {
+    pub name: str
+    pub about: str
+    /// JSON schema properties, and the required ones.
+    pub props: str
+    pub required: str
+    pub reads: bool = false
+}
+
+pub struct Answer {
+    pub json: str
+    pub png: Vec<u8> = []
+}
+
+/// Every argument any operation takes. Each operation reads the ones it needs.
+@derive(std.Json)
+pub struct Args {
+    pub project: str = ""
+    pub title: Option<str> = .None
+    pub product: Option<str> = .None
+    pub lang: Option<str> = .None
+    pub state: Option<str> = .None
+    pub year: Option<i64> = .None
+    pub month: Option<i64> = .None
+    pub paths: Vec<str> = []
+    /// Page number, starting at 1.
+    pub page: Option<u64> = .None
+    pub to: Option<u64> = .None
+    pub count: Option<u64> = .None
+    pub item: Option<u64> = .None
+    pub kind: Option<str> = .None
+    pub x: Option<f64> = .None
+    pub y: Option<f64> = .None
+    pub w: Option<f64> = .None
+    pub h: Option<f64> = .None
+    pub turn: Option<f64> = .None
+    pub photo: Option<u64> = .None
+    pub photos: Vec<u64> = []
+    pub zoom: Option<f64> = .None
+    pub focus_x: Option<f64> = .None
+    pub focus_y: Option<f64> = .None
+    pub text: Option<str> = .None
+    pub font: Option<str> = .None
+    pub size: Option<f64> = .None
+    pub bold: Option<bool> = .None
+    pub align: Option<str> = .None
+    pub color: Option<str> = .None
+    pub background: Option<str> = .None
+    pub layout: Option<u64> = .None
+    pub width: Option<u64> = .None
+    pub printer: Option<str> = .None
+    pub dir: Option<str> = .None
+    pub path: Option<str> = .None
+}
+
+const P: str = r#""project":{"type":"string","description":"Project name from list_projects"}"#
+const PAGE: str = r#""page":{"type":"integer","minimum":1,"description":"Page number, starting at 1. In a book, page 1 is the front cover and the last page is the back cover."}"#
+const LOOK: str = r##""x":{"type":"number","description":"mm from the page's left edge"},"y":{"type":"number","description":"mm from the top"},"w":{"type":"number","description":"mm"},"h":{"type":"number","description":"mm"},"turn":{"type":"number","description":"degrees clockwise"},"photo":{"type":"integer","description":"photo id, 0 for an empty frame"},"zoom":{"type":"number","minimum":1,"maximum":10,"description":"1 fills the frame"},"focus_x":{"type":"number","minimum":0,"maximum":1,"description":"which side stays visible when cropped, 0 left to 1 right"},"focus_y":{"type":"number","minimum":0,"maximum":1,"description":"0 top to 1 bottom"},"text":{"type":"string"},"font":{"type":"string","enum":["sans","serif"]},"size":{"type":"number","description":"text size in points"},"bold":{"type":"boolean"},"align":{"type":"string","enum":["left","center","right"]},"color":{"type":"string","description":"#rrggbb"},"year":{"type":"integer"},"month":{"type":"integer","minimum":1,"maximum":12}"##
+const SETUP: str = r#""title":{"type":"string"},"lang":{"type":"string","enum":["en","de"],"description":"language of month names and holidays"},"state":{"type":"string","description":"German state for public holidays: BW BY BE BB HB HH HE MV NI NW RP SL SN ST SH TH, or empty for none"},"year":{"type":"integer","description":"calendar's first year"},"month":{"type":"integer","minimum":1,"maximum":12,"description":"calendar's first month"}"#
+
+pub fn tools() -> Vec<ToolInfo> {
+    [
+        ToolInfo { name: "list_products", about: "What can be made: photo books, calendars, cards and posters, with sizes and page counts.", props: "", required: "", reads: true },
+        ToolInfo { name: "list_projects", about: "All projects on this computer.", props: "", required: "", reads: true },
+        ToolInfo { name: "create_project", about: "Start a project. Give photo files or folders in `paths` to get a finished first draft of every page.", props: "$SETUP,\"product\":{\"type\":\"string\",\"description\":\"id from list_products\"},\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"photo files or folders, as absolute paths\"}", required: "\"title\",\"product\"" },
+        ToolInfo { name: "get_project", about: "Settings, photos and a summary of the pages. With `page`, everything on that page.", props: "$P,$PAGE", required: "\"project\"", reads: true },
+        ToolInfo { name: "preview_page", about: "A picture of a page as it will be printed. Look at this after changing something.", props: "$P,$PAGE,\"width\":{\"type\":\"integer\",\"minimum\":100,\"maximum\":2400,\"description\":\"pixels, 900 if left out\"}", required: "\"project\",\"page\"", reads: true },
+        ToolInfo { name: "check_project", about: "Finds what would print badly: photos with too few pixels, empty frames, missing files, text near the cut.", props: P.clone(), required: "\"project\"", reads: true },
+        ToolInfo { name: "update_project", about: "Change title, language, holidays or the calendar's first month.", props: "$P,$SETUP", required: "\"project\"" },
+        ToolInfo { name: "add_photos", about: "Add photo files or whole folders. They aren't placed on pages yet.", props: "$P,\"paths\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}}", required: "\"project\",\"paths\"" },
+        ToolInfo { name: "auto_layout", about: "Lay out all pages again from the project's photos. Replaces everything on the pages; undo brings it back.", props: P.clone(), required: "\"project\"" },
+        ToolInfo { name: "arrange_page", about: "Put these photos on a page and divide it to fit them. Text and calendars stay. Raise `layout` for other arrangements, starting at 0, best fit first.", props: "$P,$PAGE,\"photos\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"},\"description\":\"up to 9 photo ids; leave out to rearrange the ones there\"},\"layout\":{\"type\":\"integer\",\"minimum\":0}", required: "\"project\",\"page\"" },
+        ToolInfo { name: "set_background", about: "Change a page's background color.", props: "$P,$PAGE,\"background\":{\"type\":\"string\",\"description\":\"#rrggbb\"}", required: "\"project\",\"page\",\"background\"" },
+        ToolInfo { name: "add_item", about: "Add a photo, text, colored shape, month grid or year grid to a page.", props: "$P,$PAGE,\"kind\":{\"type\":\"string\",\"enum\":[\"photo\",\"text\",\"shape\",\"month\",\"year\"]},$LOOK", required: "\"project\",\"page\",\"kind\"" },
+        ToolInfo { name: "update_item", about: "Change an item: move, resize, crop, reword, recolor. Only what you give changes.", props: "$P,\"item\":{\"type\":\"integer\"},$LOOK", required: "\"project\",\"item\"" },
+        ToolInfo { name: "remove_item", about: "Take an item off its page. The photo stays in the project.", props: "$P,\"item\":{\"type\":\"integer\"}", required: "\"project\",\"item\"" },
+        ToolInfo { name: "add_pages", about: "Add blank pages to a book, before the back cover or before `page`. Rounded up to an even number.", props: "$P,$PAGE,\"count\":{\"type\":\"integer\",\"minimum\":1}", required: "\"project\"" },
+        ToolInfo { name: "remove_pages", about: "Remove `count` pages of a book, starting at `page`. Must leave an allowed number.", props: "$P,$PAGE,\"count\":{\"type\":\"integer\",\"minimum\":1}", required: "\"project\",\"page\",\"count\"" },
+        ToolInfo { name: "move_page", about: "Move a page to another place in a book. Covers stay where they are.", props: "$P,$PAGE,\"to\":{\"type\":\"integer\",\"minimum\":1}", required: "\"project\",\"page\",\"to\"" },
+        ToolInfo { name: "undo", about: "Go back one change, whoever made it.", props: P.clone(), required: "\"project\"" },
+        ToolInfo { name: "export_pdf", about: "Write print files. `gelato` gives one PDF, `cewe` gives cover and inner pages for CEWE's upload page. Ordering is done by the user in the app, never by an agent.", props: "$P,\"printer\":{\"type\":\"string\",\"enum\":[\"gelato\",\"cewe\"]},\"dir\":{\"type\":\"string\",\"description\":\"folder to write to, as an absolute path\"}", required: "\"project\",\"dir\"" },
+        ToolInfo { name: "import_cewe", about: "Open a CEWE photo book (.mcf or .mcfx) as a new project. CEWE's own backgrounds and clip art can't come along.", props: "\"path\":{\"type\":\"string\",\"description\":\"absolute path\"}", required: "\"path\"" },
+    ]
+}
+
+pub fn schema(t: ToolInfo) -> str {
+    "{\"type\":\"object\",\"properties\":{${t.props}},\"required\":[${t.required}],\"additionalProperties\":false}"
+}
+
+priv fn no(why: str) -> leporello.store.Refused { leporello.store.Refused { why: why.clone() } }
+
+pub fn product_of(p: leporello.Project) -> leporello.Product fails { leporello.store.Refused } {
+    leporello.product(p.product) ?? { fail no("This project uses \"${p.product}\", which this version doesn't know.") }
+}
+
+priv fn page_at(p: leporello.Project, a: Args) -> u64 fails { leporello.store.Refused } {
+    let n = a.page ?? 0
+    if n < 1 || n > p.pages.len() { fail no("`page` has to be 1 to ${p.pages.len()}.") }
+    n - 1
+}
+
+priv fn item_at(p: leporello.Project, a: Args) -> (u64, u64) fails { leporello.store.Refused } {
+    let id = a.item ?? 0
+    p.item_index(id) ?? { fail no("There is no item $id. get_project with a page lists them.") }
+}
+
+priv fn setup(mut p: leporello.Project, a: Args) fails { leporello.store.Refused } {
+    let shown = (p.year, p.month)
+    if a.title is .Some(t) { p.title = t.clone() }
+    if a.lang is .Some(l) { if l != "en" && l != "de" { fail no("`lang` is en or de.") }; p.lang = l.clone() }
+    if a.state is .Some(s) {
+        let known = s.is_empty()
+        for k in leporello.dates.STATES { if k == s { known = true } }
+        if !known { fail no("\"$s\" isn't a German state code. Use BY, NW and so on.") }
+        p.state = s.clone()
+    }
+    if a.year is .Some(y) { if y < 1900 || y > 2200 { fail no("`year` has to be 1900 to 2200.") }; p.year = y }
+    if a.month is .Some(m) { if m < 1 || m > 12 { fail no("`month` has to be 1 to 12.") }; p.month = m }
+    // Calendar grids already on pages follow the new start.
+    let shift = (p.year * 12 + p.month) - (shown.0 * 12 + shown.1)
+    if shift != 0 && shown.0 != 0 {
+        for page in mut p.pages { for it in mut page.items { if it.kind == .Month || it.kind == .Year {
+            let ym = leporello.dates.month_after(it.year, std.num.max(it.month, 1), shift)
+            it.year = ym.0
+            it.month = ym.1
+        } } }
+    }
+}
+
+priv fn align_of(s: str) -> leporello.Align fails { leporello.store.Refused } {
+    if s == "left" { .Left } else if s == "center" { .Center } else if s == "right" { .Right } else { fail no("`align` is left, center or right.") }
+}
+
+priv fn number(v: f64, lo: f64, hi: f64, name: str) -> f64 fails { leporello.store.Refused } {
+    if !(v >= lo && v <= hi) { fail no("`$name` has to be ${lo.to_i64()} to ${hi.to_i64()}.") }
+    v
+}
+
+priv fn look(mut it: leporello.Item, a: Args, p: leporello.Project) fails { leporello.store.Refused } {
+    if a.x is .Some(v) { it.x = number(v, -2000.0, 2000.0, "x")? }
+    if a.y is .Some(v) { it.y = number(v, -2000.0, 2000.0, "y")? }
+    if a.w is .Some(v) { it.w = number(v, 1.0, 2000.0, "w")? }
+    if a.h is .Some(v) { it.h = number(v, 1.0, 2000.0, "h")? }
+    if a.turn is .Some(v) { it.turn = number(v, -360.0, 360.0, "turn")? }
+    if a.photo is .Some(id) {
+        if id != 0 && !p.photo_index(id).is_some() { fail no("There is no photo $id in this project.") }
+        it.photo = id
+    }
+    if a.zoom is .Some(v) { it.zoom = number(v, 1.0, 10.0, "zoom")? }
+    if a.focus_x is .Some(v) { it.focus_x = number(v, 0.0, 1.0, "focus_x")? }
+    if a.focus_y is .Some(v) { it.focus_y = number(v, 0.0, 1.0, "focus_y")? }
+    if a.text is .Some(t) { it.text = t.clone() }
+    if a.font is .Some(f) { if f != "sans" && f != "serif" { fail no("`font` is sans or serif.") }; it.font = f.clone() }
+    if a.size is .Some(v) { it.size = number(v, 4.0, 400.0, "size")? }
+    if a.bold is .Some(v) { it.bold = v }
+    if a.align is .Some(s) { it.align = align_of(s)? }
+    if a.color is .Some(c) { if !leporello.scene.is_color(c) { fail no("`color` looks like #1f1f1f.") }; it.color = c.clone() }
+    if a.year is .Some(y) { it.year = y }
+    if a.month is .Some(m) { if m < 1 || m > 12 { fail no("`month` has to be 1 to 12.") }; it.month = m }
+}
+
+pub struct Found { pub added: u64 = 0, pub skipped: Vec<str> = [] }
+
+priv fn is_photo(name: str) -> bool {
+    for e in [".jpg", ".jpeg", ".png", ".webp", ".JPG", ".JPEG", ".PNG", ".WEBP"] { if name.ends_with(e) { return true } }
+    false
+}
+
+priv fn gather(path: str, depth: u64, mut out: Vec<str>) needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { fail no("\"$path\" doesn't exist or can't be read.") } }
+    if st.kind is .Dir {
+        if depth > 8 { return }
+        let names: Vec<str> = []
+        for e in std.sys.Fs.list(path) ?? [] { if !e.name.starts_with(".") && (e.kind is .Dir || is_photo(e.name)) { names.push(e.name.clone()) } }
+        names.sort()
+        for n in names { gather(std.path.join(path, n), depth + 1, mut out)? }
+    } else { out.push(path.clone()) }
+}
+
+pub fn files(paths: Vec<str>) -> Vec<str> needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let out: Vec<str> = []
+    for p in paths { gather(p, 0, mut out)? }
+    out
+}
+
+/// Measures the photos before the project is locked, because that takes a while.
+priv fn inspect_all(paths: Vec<str>) -> (Vec<leporello.Photo>, Vec<str>) needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let good: Vec<leporello.Photo> = []
+    let bad: Vec<str> = []
+    for f in files(paths)? {
+        match try leporello.photo.inspect(f, 0) {
+            .Ok(ph) => good.push(ph.clone())
+            .Err(e) => bad.push("${e.path} ${e.why}")
+        }
+    }
+    (move good, move bad)
+}
+
+pub fn adopt(mut p: leporello.Project, more: Vec<leporello.Photo>) -> u64 {
+    let n: u64 = 0
+    for ph in more {
+        let known = false
+        for old in p.photos { if old.path == ph.path { known = true } }
+        if known { continue }
+        let q = ph.clone()
+        q.id = p.take_id()
+        p.photos.push(move q)
+        n += 1
+    }
+    n
+}
+
+@derive(std.Json)
+struct Issue { page: u64, item: u64, problem: str, detail: str }
+
+pub fn check(p: leporello.Project, product: leporello.Product, fonts: leporello.font.Fonts) -> Vec<Issue> needs { std.sys.Fs } {
+    let out: Vec<Issue> = []
+    for ph in p.photos {
+        let used = false
+        for page in p.pages { for it in page.items { if it.kind == .Photo && it.photo == ph.id { used = true } } }
+        if used && !(std.sys.Fs.exists(ph.path) ?? false) { out.push(Issue { page: 0, item: 0, problem: "missing_file", detail: "${ph.path} was moved or deleted" }) }
+    }
+    for n in 0..p.pages.len() {
+        for it in p.pages[n].items {
+            if it.kind == .Photo {
+                if p.photo_index(it.photo) is .Some(i) {
+                    let dpi = leporello.scene.sharpness(p.photos[i], it)
+                    if dpi < 150.0 { out.push(Issue { page: n + 1, item: it.id, problem: "low_resolution", detail: "${dpi.to_i64()} dpi; below 150 looks soft in print" }) }
+                } else { out.push(Issue { page: n + 1, item: it.id, problem: "empty_frame", detail: "no photo chosen, prints as blank" }) }
+            }
+            if it.kind == .Text && !it.text.is_empty() {
+                let f = leporello.font.index(it.font, it.bold)
+                let lines = fonts.all[f].wrap(it.text, it.size * leporello.scene.MM_PER_PT, it.w)
+                let tall = lines.len().to_f64() * it.size * leporello.scene.MM_PER_PT * 1.35
+                if it.x < product.safe - 0.01 || it.y < product.safe - 0.01 || it.x + it.w > product.w - product.safe + 0.01 || it.y + tall > product.h - product.safe + 0.01 {
+                    out.push(Issue { page: n + 1, item: it.id, problem: "near_edge", detail: "text within ${product.safe.to_i64()} mm of the cut" })
+                }
+            }
+        }
+    }
+    let inner = if product.family == .Book { std.num.max(p.pages.len(), 2) - 2 } else { p.pages.len() }
+    if product.fit_pages(inner) != inner { out.push(Issue { page: 0, item: 0, problem: "page_count", detail: "$inner pages; needs ${product.min_pages} to ${product.max_pages} in steps of ${product.step}" }) }
+    out
+}
+
+@derive(std.Json)
+struct ProductRow { id: str, name: str, width_mm: f64, height_mm: f64, min_pages: u64, max_pages: u64, step: u64, cewe_upload: bool }
+@derive(std.Json)
+struct ProjectRow { project: str, title: str, product: str, pages: u64, photos: u64 }
+@derive(std.Json)
+struct PageRow { page: u64, photos: Vec<u64>, texts: Vec<str>, items: u64 }
+@derive(std.Json)
+struct Overview { project: str, title: str, product: str, lang: str, state: str, year: i64, month: i64, page_width_mm: f64, page_height_mm: f64, bleed_mm: f64, pages: Vec<PageRow>, photos: Vec<leporello.Photo> }
+@derive(std.Json)
+struct Done { project: str, pages: u64, photos: u64, item: u64 = 0, skipped: Vec<str> = [] }
+@derive(std.Json)
+struct Files { files: Vec<str>, issues: Vec<Issue> }
+
+priv fn done(name: str, p: leporello.Project, item: u64, move skipped: Vec<str>) -> Answer {
+    Answer { json: std.json.encode(Done { project: name.clone(), pages: p.pages.len(), photos: p.photos.len(), item, skipped }) }
+}
+
+priv fn overview(name: str, p: leporello.Project, product: leporello.Product) -> str {
+    let rows: Vec<PageRow> = []
+    for i in 0..p.pages.len() {
+        let photos: Vec<u64> = []
+        let texts: Vec<str> = []
+        for it in p.pages[i].items {
+            if it.kind == .Photo { photos.push(it.photo) }
+            if it.kind == .Text { texts.push(it.text.clone()) }
+        }
+        rows.push(PageRow { page: i + 1, photos, texts, items: p.pages[i].items.len() })
+    }
+    std.json.encode(Overview { project: name.clone(), title: p.title.clone(), product: p.product.clone(), lang: p.lang.clone(), state: p.state.clone(), year: p.year, month: p.month, page_width_mm: product.w, page_height_mm: product.h, bleed_mm: product.bleed, pages: rows, photos: p.photos.clone() })
+}
+
+pub fn preview(p: leporello.Project, i: u64, width: u64, fonts: leporello.font.Fonts) -> image.Image needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let product = product_of(p)?
+    let marks = leporello.scene.build(p, i, fonts, product.w, product.h, product.bleed)
+    let k = width.to_f64() / product.w
+    let shots = leporello.raster.shots(marks, p.photos, k)
+    leporello.raster.draw(marks, shots, fonts, product.w, product.h, 0.0, k) catch { _ => { fail no("The preview is too large.") } }
+}
+
+pub fn export(name: str, p: leporello.Project, printer: str, dir: str, fonts: leporello.font.Fonts) -> Vec<str> needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let product = product_of(p)?
+    std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { .. } => { fail no("Can't create the folder $dir.") } }
+    let out: Vec<str> = []
+    let count = if product.family == .Book { std.num.max(p.pages.len(), 2) - 2 } else { p.pages.len() }
+    let cover = leporello.export.cover(product, count)
+    if printer == "cewe" {
+        if !product.cewe { fail no("CEWE only takes PDFs for photo books.") }
+        if p.pages.len() < 3 { fail no("The book has no pages yet.") }
+        save(std.path.join(dir, "$name-cover.pdf"), [leporello.export.cover_sheet(p, product, fonts, cover)], p, fonts, mut out)?
+        save(std.path.join(dir, "$name-pages.pdf"), leporello.export.inner(p, product, fonts), p, fonts, mut out)?
+    } else if printer == "gelato" || printer.is_empty() {
+        save(std.path.join(dir, "$name.pdf"), leporello.export.single(p, product, fonts, cover), p, fonts, mut out)?
+    } else { fail no("`printer` is gelato or cewe.") }
+    out
+}
+
+pub fn save(path: str, sheets: Vec<leporello.pdf.Sheet>, p: leporello.Project, fonts: leporello.font.Fonts, mut out: Vec<str>) needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let bytes = leporello.pdf.write(sheets, p.photos, fonts, p.title) catch { e => { fail no("${e.path} ${e.why}.") } }
+    std.sys.Fs.write_atomic(path, bytes) catch { std.sys.IoError { .. } => { fail no("Can't write $path.") } }
+    out.push(path.clone())
+}
+
+pub fn blank_draft(mut p: leporello.Project, product: leporello.Product, now_year: i64) {
+    if p.year == 0 { p.year = now_year }
+    leporello.layout.draft(mut p, product)
+}
+
+/// Runs one operation. `args` is a JSON object.
+pub fn run(home: str, tool: str, args: str, fonts: leporello.font.Fonts, next_year: i64) -> Answer needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let a = std.json.decode<Args>(if args.trim().is_empty() { "{}" } else { args }) catch { std.json.Bad { .. } => { fail no("The arguments aren't the JSON this operation expects.") } }
+    let name = a.project.clone()
+    if tool == "list_products" {
+        let rows: Vec<ProductRow> = []
+        for p in leporello.products() { rows.push(ProductRow { id: p.id.clone(), name: p.en.clone(), width_mm: p.w, height_mm: p.h, min_pages: p.min_pages, max_pages: p.max_pages, step: p.step, cewe_upload: p.cewe }) }
+        return Answer { json: std.json.encode(rows) }
+    }
+    if tool == "list_projects" {
+        let rows: Vec<ProjectRow> = []
+        for n in leporello.store.list(home) {
+            if (try leporello.store.load(home, n)) is .Ok(p) { rows.push(ProjectRow { project: n.clone(), title: p.title.clone(), product: p.product.clone(), pages: p.pages.len(), photos: p.photos.len() }) }
+        }
+        return Answer { json: std.json.encode(rows) }
+    }
+    if tool == "create_project" {
+        let id = a.product ?? ""
+        let product = leporello.product(id) ?? { fail no("\"$id\" isn't a product. list_products shows them all.") }
+        let p = leporello.Project { title: "", product: id.clone(), year: next_year }
+        setup(mut p, a)?
+        let found = inspect_all(a.paths)?
+        adopt(mut p, found.0)
+        blank_draft(mut p, product, next_year)
+        let made = leporello.store.create(home, p.clone())?
+        return done(made, p, 0, found.1.clone())
+    }
+    if tool == "import_cewe" {
+        let got = leporello.cewe.open(a.path ?? "", home)?
+        let made = leporello.store.create(home, got.project.clone())?
+        return done(made, got.project, 0, got.left_out.clone())
+    }
+    if tool == "get_project" {
+        let p = leporello.store.load(home, name)?
+        if a.page.is_some() { return Answer { json: std.json.encode(p.pages[page_at(p, a)?]) } }
+        return Answer { json: overview(name, p, product_of(p)?) }
+    }
+    if tool == "preview_page" {
+        let p = leporello.store.load(home, name)?
+        let i = page_at(p, a)?
+        let im = preview(p, i, std.num.clamp(a.width ?? 900, 100, 2400), fonts)?
+        let png = image.png_encode(im) catch { _ => { fail no("The preview couldn't be saved as PNG.") } }
+        return Answer { json: "{\"page\":${i + 1},\"width\":${im.w},\"height\":${im.h}}", png }
+    }
+    if tool == "check_project" {
+        let p = leporello.store.load(home, name)?
+        return Answer { json: std.json.encode(check(p, product_of(p)?, fonts)) }
+    }
+    if tool == "export_pdf" {
+        let p = leporello.store.load(home, name)?
+        let files = export(name, p, a.printer ?? "gelato", a.dir ?? { fail no("Say which folder to write to in `dir`.") }, fonts)?
+        return Answer { json: std.json.encode(Files { files, issues: check(p, product_of(p)?, fonts) }) }
+    }
+    if tool == "undo" {
+        let p = leporello.store.undo(home, name)?
+        return done(name, p, 0, [])
+    }
+    let extra: (Vec<leporello.Photo>, Vec<str>) = if tool == "add_photos" { inspect_all(a.paths)? } else { ([], []) }
+    let touched: u64 = 0
+    let p = leporello.store.change<leporello.store.Refused>(home, name, { mut p => touched = edit(mut p, tool, a, extra.0)? })?
+    done(name, p, touched, extra.1.clone())
+}
+
+/// The operations that change pages. Returns the id of the item added or changed, if any.
+pub fn edit(mut p: leporello.Project, tool: str, a: Args, photos: Vec<leporello.Photo>) -> u64 fails { leporello.store.Refused } {
+    let product = product_of(p)?
+    let book = product.family == .Book
+    if tool == "update_project" { setup(mut p, a)?; return 0 }
+    if tool == "add_photos" { adopt(mut p, photos); return 0 }
+    if tool == "auto_layout" { leporello.layout.draft(mut p, product); return 0 }
+    if tool == "arrange_page" {
+        let i = page_at(p, a)?
+        let ids: Vec<u64> = []
+        if a.photos.is_empty() { for it in p.pages[i].items { if it.kind == .Photo { ids.push(it.photo) } } }
+        for id in a.photos {
+            if !p.photo_index(id).is_some() { fail no("There is no photo $id in this project.") }
+            ids.push(id)
+        }
+        if ids.is_empty() || ids.len() > 9 { fail no("A page takes 1 to 9 photos.") }
+        let area = leporello.layout.inside(product)
+        // Keep clear of the calendar grid when there is one.
+        for it in p.pages[i].items { if it.kind == .Month || it.kind == .Year { if it.y > area.y + 20.0 { area.h = it.y - area.y - 4.0 } } }
+        leporello.layout.fill(mut p, i, ids, area, 3.0, a.layout ?? 0)
+        return 0
+    }
+    if tool == "set_background" {
+        let i = page_at(p, a)?
+        let c = a.background ?? ""
+        if !leporello.scene.is_color(c) { fail no("`background` looks like #ffffff.") }
+        p.pages[i].background = c.clone()
+        return 0
+    }
+    if tool == "add_item" {
+        let i = page_at(p, a)?
+        let k = a.kind ?? ""
+        let kind = if k == "photo" { leporello.Kind.Photo } else if k == "text" { leporello.Kind.Text } else if k == "shape" { leporello.Kind.Shape }
+            else if k == "month" { leporello.Kind.Month } else if k == "year" { leporello.Kind.Year } else { fail no("`kind` is photo, text, shape, month or year.") }
+        let it = leporello.Item { id: p.take_id(), kind, x: product.w * 0.2, y: product.h * 0.3, w: product.w * 0.6, h: product.h * (if kind == .Text { 0.12 } else { 0.4 }), size: 18.0, year: p.year, month: p.month }
+        if kind == .Shape { it.color = "#d9d9d9" }
+        look(mut it, a, p)?
+        let id = it.id
+        p.pages[i].items.push(move it)
+        return id
+    }
+    if tool == "update_item" {
+        let at = item_at(p, a)?
+        let it = p.pages[at.0].items[at.1].clone()
+        look(mut it, a, p)?
+        let id = it.id
+        p.pages[at.0].items[at.1] = move it
+        return id
+    }
+    if tool == "remove_item" {
+        let at = item_at(p, a)?
+        p.pages[at.0].items.retain({ it => it.id != (a.item ?? 0) })
+        return 0
+    }
+    if tool == "add_pages" || tool == "remove_pages" || tool == "move_page" {
+        if !book { fail no("Only photo books can change their number of pages.") }
+    }
+    if tool == "add_pages" {
+        let n = std.num.max(a.count ?? product.step, 1)
+        let add = (n + product.step - 1) / product.step * product.step
+        if add > product.max_pages || p.pages.len() - 2 + add > product.max_pages { fail no("This book has at most ${product.max_pages} pages.") }
+        let at = if a.page.is_some() { std.num.max(page_at(p, a)?, 1) } else { p.pages.len() - 1 }
+        for k in 0..add { let id = p.take_id(); let _ = try p.pages.insert(at + k, leporello.Page { id }) }
+        return 0
+    }
+    if tool == "remove_pages" {
+        let i = page_at(p, a)?
+        let n = a.count ?? 0
+        if i == 0 || n == 0 || n > p.pages.len() || i + n > p.pages.len() - 1 { fail no("Covers can't be removed.") }
+        let left = p.pages.len() - 2 - n
+        if left < product.min_pages || product.fit_pages(left) != left { fail no("That leaves $left pages. This book needs ${product.min_pages} to ${product.max_pages}, in steps of ${product.step}.") }
+        for _k in 0..n { let _ = try p.pages.remove(i) }
+        return 0
+    }
+    if tool == "move_page" {
+        let i = page_at(p, a)?
+        let to = (a.to ?? 0)
+        if i == 0 || i == p.pages.len() - 1 || to < 2 || to > p.pages.len() - 1 { fail no("Pages 2 to ${p.pages.len() - 1} can be moved; covers stay.") }
+        let page = p.pages[i].clone()
+        let _ = try p.pages.remove(i)
+        let _ = try p.pages.insert(to - 1, move page)
+        return 0
+    }
+    fail no("There is no operation called \"$tool\".")
+}

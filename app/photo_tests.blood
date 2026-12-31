@@ -1,0 +1,35 @@
+namespace leporello.photo
+
+priv fn sample() -> image.Image {
+    // 3 × 2, each pixel with its own red value.
+    let px: Vec<u8> = []
+    for i in 0u64..6 { px.push(i.to_u8() * 10); px.push(0); px.push(0); px.push(255) }
+    image.Image { w: 3, h: 2, pixels: move px }
+}
+
+test "turning pixels agrees with the matrix used for print" {
+    for o in 1u64..=8 {
+        let im = straighten(sample(), o)
+        let m = upright(o)
+        for y in 0u64..2 { for x in 0u64..3 {
+            let s = (x.to_f64() + 0.5) / 3.0
+            let t = (y.to_f64() + 0.5) / 2.0
+            let u = m[0] * s + m[1] * t + m[2]
+            let v = m[3] * s + m[4] * t + m[5]
+            let px = (u * im.w.to_f64()).to_u64()
+            let py = (v * im.h.to_f64()).to_u64()
+            assert im.pixels[(py * im.w.to_u64() + px) * 4] == (y * 3 + x).to_u8() * 10
+        } }
+    }
+}
+
+test "exif dates" {
+    assert exif_time(b"1970:01:02 00:00:01") == 86401
+    assert exif_time(b"0000:00:00 00:00:00") == 0
+    assert exif_time(b"garbage") == 0
+}
+
+test "alike and different pictures" {
+    assert apart(0xff, 0x0f) == 4
+    assert apart(7, 7) == 0
+}

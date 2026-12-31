@@ -1,0 +1,133 @@
+/// How agents reach Leporello: MCP over stdin, and a small web service on this computer.
+namespace leporello.agent
+
+pub const VERSION: str = "0.1.0"
+
+pub const GUIDE: str = r#"Leporello makes photo books, calendars, cards and posters on this computer.
+You can create and edit projects. You can't order prints: the user does that in the app.
+
+A good way to work:
+1. list_products, then create_project with the user's photo folder in `paths`. Every page gets a first draft.
+2. preview_page to look at pages. get_project with a page number lists the items and their ids.
+3. update_item, arrange_page, add_item and so on to improve them. Preview again after each change.
+4. check_project, and fix what it finds.
+5. Tell the user it's ready. They open Leporello to look through it and order.
+
+Sizes are millimetres from the page's top left corner. The user may have the project open: they see
+your changes right away, and undo takes back one change at a time, yours or theirs.
+"#
+
+priv fn catalog() -> mcp.Catalog fails { mcp.Error } {
+    let tools: Vec<mcp.Tool> = []
+    for t in leporello.ops.tools() {
+        let made = mcp.Tool.new(t.name.clone(), t.about.clone(), mcp.Schema.parse(leporello.ops.schema(t))?)
+        tools.push(made.with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(t.reads), destructive_hint: .Some(false), open_world_hint: .Some(false) }))
+    }
+    mcp.Catalog.new(mcp.Catalog.Spec { tools: move tools })?
+}
+
+pub fn session() -> mcp.Session fails { mcp.Error } {
+    let config = mcp.Session.Config.new("leporello", VERSION.clone())
+    config.instructions = .Some(GUIDE)
+    mcp.Session.new(move config, catalog()?)?
+}
+
+pub fn answer(mut s: mcp.Session, event: mcp.Event, home: str, fonts: leporello.font.Fonts, year: i64) needs { std.sys.Fs } {
+    if event is .CallTool(call) {
+        let result = match try leporello.ops.run(home, call.name, call.arguments_raw, fonts, year) {
+            .Ok(a) => {
+                let content: Vec<mcp.Content> = []
+                if !a.png.is_empty() { content.push(.Image { data_base64: std.enc.base64_str(a.png, .Standard), mime_type: "image/png" }) }
+                content.push(.Text(a.json.clone()))
+                mcp.Tool.Result { content: move content }
+            }
+            .Err(e) => mcp.Tool.Result { content: [.Text(e.why.clone())], status: .Error }
+        }
+        let _ = s.reply_tool(call.id, move result)
+    }
+}
+
+pub fn stdio(home: str, fonts: leporello.font.Fonts, year: i64) needs { std.sys.Fs, std.sys.Stdio } fails { mcp.Error, mcp.stdio.Error } {
+    let s = session()?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut s)? is .Some(event) { answer(mut s, event, home, fonts, year) }
+}
+
+/// Where the running service says how to reach it. Only this user can read it.
+pub fn card(home: str) -> str { std.path.join(home, "service.json") }
+
+@derive(std.Json)
+pub struct Card { pub url: str, pub token: str, pub pid: u64 }
+
+const WELCOME: str = r#"Leporello: photo books and calendars, made on this computer. This service is for agents.
+
+GET  /tools            every operation with its arguments
+POST /tools/{name}     run one, with a JSON object as the body
+POST /mcp              the same over MCP (streamable HTTP)
+
+Everything needs the header  Authorization: Bearer TOKEN
+The token is in service.json in Leporello's data folder:
+  Linux    ~/.local/share/leporello/service.json
+  macOS    ~/Library/Application Support/Leporello/service.json
+  Windows  %LOCALAPPDATA%\Leporello\service.json
+On the command line none of this is needed: run  leporello help
+
+"#
+
+/// Web pages must not reach the service, so only requests addressed to this computer count.
+pub fn local(host: str) -> bool { host.starts_with("127.0.0.1:") || host.starts_with("localhost:") }
+
+/// One MCP message over HTTP. There is no session to keep, so older clients get a fresh one each time.
+pub fn over_http(message: [u8], home: str, fonts: leporello.font.Fonts, year: i64) -> str needs { std.sys.Fs } fails { mcp.Error } {
+    let s = session()?
+    let text = std.bytes.to_str(message) ?? ""
+    if !text.contains("\"initialize\"") && !text.contains("io.modelcontextprotocol/protocolVersion") {
+        let _ = s.feed(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"http\",\"version\":\"1\"}}}")
+        let _ = s.feed(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}")
+        let _ = s.take_outbound()
+    }
+    if s.feed(message) is .Some(event) { answer(mut s, event, home, fonts, year) }
+    let out = ""
+    for o in s.take_outbound() { out.push(o.bytes.to_str() ?? "") }
+    out.trim().clone()
+}
+
+@derive(std.Json)
+struct ToolRow { name: str, about: str }
+
+pub layer Desk(move home: str, move token: str, move fonts: leporello.font.Fonts, year: view i64): http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0)?
+        b.add(.Get, "/tools", 1)?
+        b.add(.Post, "/tools/{name}", 2)?
+        b.add(.Post, "/mcp", 3)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if !local(req.header("host") ?? "") || req.header("origin").is_some() { return http.Response.error_json(403, "local_only", "Only programs on this computer can use this.") }
+        if http.unmatched_response(req) is .Some(r) { return r }
+        if req.route_id() == 0 { return http.Response.text(200, WELCOME.clone()) }
+        let given = req.bearer() ?? ""
+        if !std.crypto.ct_eq(given, token) { return http.Response.error_json(401, "token", "Send the token from service.json. GET / explains where that is.") }
+        if req.route_id() == 1 {
+            let all = ""
+            for t in leporello.ops.tools() {
+                if !all.is_empty() { all.push(",") }
+                let head = std.json.encode(ToolRow { name: t.name.clone(), about: t.about.clone() })
+                all.push(head[..head.len() - 1])
+                all.push(",\"input\":${leporello.ops.schema(t)}}")
+            }
+            return http.Response.text(200, "[$all]").with_content_type("application/json")
+        }
+        if req.route_id() == 3 {
+            let out = over_http(req.body_bytes(), home, fonts, year) catch { mcp.Error { .. } => { return http.Response.error_json(500, "mcp", "MCP isn't available.") } }
+            return http.Response.text(if out.is_empty() { 202 } else { 200 }, move out).with_content_type("application/json")
+        }
+        let name = req.param(0) ?? ""
+        let body = std.bytes.to_str(req.body_bytes()) ?? ""
+        match try leporello.ops.run(home, name, body, fonts, year) {
+            .Ok(a) => if a.png.is_empty() { http.Response.text(200, a.json.clone()).with_content_type("application/json") } else { http.Response.bytes(200, a.png.clone()).with_content_type("image/png") }
+            .Err(e) => http.Response.error_json(400, "refused", e.why)
+        }
+    }
+}

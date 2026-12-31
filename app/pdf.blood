@@ -1,0 +1,235 @@
+/// Writes print files: RGB, fonts embedded, photos kept as the camera's own JPEG where possible.
+namespace leporello.pdf
+
+/// A page's marks, moved to (`dx`, `dy`) on the sheet and cut to the clip box.
+pub struct Part {
+    pub marks: Vec<leporello.scene.Mark>
+    pub dx: f64 = 0.0
+    pub dy: f64 = 0.0
+    pub cx: f64
+    pub cy: f64
+    pub cw: f64
+    pub ch: f64
+}
+
+/// One PDF page. `w` and `h` are the full size; `trim` is left there after cutting.
+pub struct Sheet {
+    pub w: f64
+    pub h: f64
+    pub trim: f64
+    pub parts: Vec<Part> = []
+}
+
+const K: f64 = 2.834645669
+/// Photos are only made smaller when they are well past what a printer can show.
+const DPI: f64 = 300.0
+const CAPS: image.Caps = image.Caps { max_pixels: 250_000_000 }
+
+priv struct Out { b: std.bytes.Bytes, at: Vec<u64> }
+
+priv fn reserve(mut o: Out) -> u64 { o.at.push(0); o.at.len() }
+priv fn begin(mut o: Out, id: u64) { o.at[id - 1] = o.b.len(); o.b.push_str("$id 0 obj\n") }
+priv fn end(mut o: Out) { o.b.push_str("\nendobj\n") }
+priv fn plain(mut o: Out, id: u64, text: str) { begin(mut o, id); o.b.push_str(text); end(mut o) }
+priv fn stream(mut o: Out, id: u64, dict: str, data: [u8]) {
+    begin(mut o, id)
+    o.b.push_str("<< $dict /Length ${data.len()} >>\nstream\n")
+    o.b.push_bytes(data)
+    o.b.push_str("\nendstream")
+    end(mut o)
+}
+priv fn packed(mut o: Out, id: u64, dict: str, data: [u8]) {
+    let z = std.compress.deflate.deflate_zlib_level(data, 6)
+    stream(mut o, id, "$dict /Filter /FlateDecode", z)
+}
+
+priv fn num(mut b: std.bytes.Bytes, v: f64) {
+    b.push_str(std.text.fmt_f64_fixed(v, 4))
+    b.push_byte(' ')
+}
+priv fn nums(mut b: std.bytes.Bytes, vs: [f64], op: str) {
+    for v in vs { num(mut b, v) }
+    b.push_str(op)
+    b.push_byte('\n')
+}
+
+const HEX: [u8; 16] = b"0123456789ABCDEF"
+priv fn hex16(mut b: std.bytes.Bytes, v: u64) {
+    for s in [12u64, 8, 4, 0] { b.push_byte(HEX[(v >> s) & 15]) }
+}
+
+priv fn color(mut b: std.bytes.Bytes, c: leporello.scene.Rgb) {
+    nums(mut b, [c.r.to_f64() / 255.0, c.g.to_f64() / 255.0, c.b.to_f64() / 255.0], "rg")
+}
+
+priv fn turned(mut b: std.bytes.Bytes, t: leporello.scene.Turn) {
+    if t.deg == 0.0 { return }
+    let r = t.deg * 3.141592653589793 / 180.0
+    let s = std.f64.sin(r)
+    let c = std.f64.cos(r)
+    nums(mut b, [c, s, 0.0 - s, c, t.cx - c * t.cx + s * t.cy, t.cy - s * t.cx - c * t.cy], "cm")
+}
+
+priv fn draw(part: Part, fonts: leporello.font.Fonts, photos: Vec<leporello.Photo>, mut b: std.bytes.Bytes) {
+    b.push_str("q\n")
+    nums(mut b, [part.cx, part.cy, part.cw, part.ch], "re W n")
+    nums(mut b, [1.0, 0.0, 0.0, 1.0, part.dx, part.dy], "cm")
+    for m in part.marks {
+        b.push_str("q\n")
+        match m {
+            .Rect { x, y, w, h, fill, turn } => {
+                turned(mut b, turn)
+                color(mut b, fill)
+                nums(mut b, [x, y, w, h], "re f")
+            }
+            .Text { x, y, size, font, text, ink, turn } => {
+                turned(mut b, turn)
+                color(mut b, ink)
+                b.push_str("BT /F$font 1 Tf\n")
+                nums(mut b, [size, 0.0, 0.0, 0.0 - size, x, y], "Tm")
+                b.push_byte('<')
+                for c in text.chars() { hex16(mut b, fonts.all[font].glyph(c)) }
+                b.push_str("> Tj ET\n")
+            }
+            .Photo { x, y, w, h, photo, u0, v0, u1, v1, turn } => {
+                let orient: u64 = 1
+                for p in photos { if p.id == photo { orient = p.orient } }
+                turned(mut b, turn)
+                nums(mut b, [x, y, w, h], "re W n")
+                let a = leporello.photo.upright(orient)
+                let sx = w / (u1 - u0)
+                let sy = h / (v1 - v0)
+                // Corner (s, t) = (0, 1) is where PDF starts counting an image.
+                let ox = x + (a[1] + a[2] - u0) * sx
+                let oy = y + (a[4] + a[5] - v0) * sy
+                nums(mut b, [a[0] * sx, a[3] * sy, 0.0 - a[1] * sx, 0.0 - a[4] * sy, ox, oy], "cm")
+                b.push_str("/P$photo Do\n")
+            }
+            .Empty { .. } => {}
+        }
+        b.push_str("Q\n")
+    }
+    b.push_str("Q\n")
+}
+
+/// The pixels a photo needs along its full upright width to print at `DPI` everywhere it's used.
+priv fn wanted(sheets: Vec<Sheet>, id: u64) -> f64 {
+    let most = 0.0
+    for s in sheets { for part in s.parts { for m in part.marks {
+        if m is .Photo { photo, w, u0, u1, .. } { if photo == id { most = std.num.max(most, w / (u1 - u0) / 25.4 * DPI) } }
+    } } }
+    most
+}
+
+priv fn embed(mut o: Out, id: u64, p: leporello.Photo, want: f64) needs { std.sys.Fs } fails { leporello.photo.Unreadable } {
+    let d = std.sys.Fs.read(p.path) catch { std.sys.IoError { .. } => { fail leporello.photo.Unreadable { path: p.path.clone(), why: "can't be opened any more" } } }
+    let m = leporello.photo.meta(d)
+    let turned = leporello.photo.sideways(p.orient)
+    let w = if turned { p.h } else { p.w }
+    let h = if turned { p.w } else { p.h }
+    let shrink = p.w.to_f64() > want * 1.5
+    let keep = (m.channels == 3 || m.channels == 1) && !shrink
+    let space = if m.channels == 1 && keep { "/DeviceGray" } else { "/DeviceRGB" }
+    if m.channels == 3 && m.icc.len() > 128 && std.bytes.eq(m.icc.view_of()[16..20], b"RGB ") {
+        let icc = reserve(mut o)
+        packed(mut o, icc, "/N 3 /Alternate /DeviceRGB", m.icc)
+        space = "[/ICCBased $icc 0 R]"
+    }
+    if keep {
+        stream(mut o, id, "/Type /XObject /Subtype /Image /Width $w /Height $h /ColorSpace $space /BitsPerComponent 8 /Filter /DCTDecode", d)
+        return
+    }
+    let max = if shrink { (want * std.num.max(p.w, p.h).to_f64() / p.w.to_f64()).to_u64() + 1 } else { std.num.max(p.w, p.h) }
+    let jpg = try {
+        let im = leporello.photo.load(d, 1, max)?
+        let flat = image.flatten_rgba(im, 0xffffff)?
+        let bytes = image.jpeg_encode(flat, 94)?
+        (move bytes, flat.w, flat.h)
+    } catch { _ => { fail leporello.photo.Unreadable { path: p.path.clone(), why: "is damaged" } } }
+    stream(mut o, id, "/Type /XObject /Subtype /Image /Width ${jpg.1} /Height ${jpg.2} /ColorSpace $space /BitsPerComponent 8 /Filter /DCTDecode", jpg.0)
+}
+
+priv fn whole(v: f64) -> i64 { std.f64.round(v).to_i64() }
+priv fn pts(v: f64) -> str { std.text.fmt_f64_fixed(v, 3) }
+
+priv fn add_font(mut o: Out, id: u64, f: leporello.font.Font) {
+    let file = reserve(mut o)
+    let desc = reserve(mut o)
+    let cid = reserve(mut o)
+    let uni = reserve(mut o)
+    let u = 1000.0 / f.units
+    packed(mut o, file, "/Length1 ${f.data.len()}", f.data)
+    plain(mut o, desc, "<< /Type /FontDescriptor /FontName /${f.name} /Flags 4 /FontBBox [${f.bbox[0]} ${f.bbox[1]} ${f.bbox[2]} ${f.bbox[3]}] /ItalicAngle 0 /Ascent ${whole(f.ascent * u)} /Descent ${whole(f.descent * u)} /CapHeight 714 /StemV 90 /FontFile2 $file 0 R >>")
+    let ws = std.bytes.Bytes.new()
+    for g in 0..f.glyphs { ws.push_i64(whole(f.advance(g) * u)); ws.push_byte(' ') }
+    let list = ws.to_str() ?? ""
+    plain(mut o, cid, "<< /Type /Font /Subtype /CIDFontType2 /BaseFont /${f.name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor $desc 0 R /CIDToGIDMap /Identity /W [0 [$list]] >>")
+    // Lets text in the PDF be searched and copied.
+    let pairs: Vec<(u64, u64)> = []
+    for c in 32u32..0x2700 { let g = f.glyph(c); if g != 0 { pairs.push((g, c.to_u64())) } }
+    let map = std.bytes.Bytes.new()
+    map.push_str("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /U def /CMapType 2 def 1 begincodespacerange <0000> <FFFF> endcodespacerange\n")
+    let i: u64 = 0
+    while i < pairs.len() {
+        let n = std.num.min(pairs.len() - i, 100)
+        map.push_str("$n beginbfchar\n")
+        for k in i..i + n {
+            map.push_byte('<'); hex16(mut map, pairs[k].0); map.push_str("> <"); hex16(mut map, pairs[k].1); map.push_str(">\n")
+        }
+        map.push_str("endbfchar\n")
+        i += n
+    }
+    map.push_str("endcmap CMapName currentdict /CMap defineresource pop end end\n")
+    packed(mut o, uni, "", map)
+    plain(mut o, id, "<< /Type /Font /Subtype /Type0 /BaseFont /${f.name} /Encoding /Identity-H /DescendantFonts [$cid 0 R] /ToUnicode $uni 0 R >>")
+}
+
+pub fn write(sheets: Vec<Sheet>, photos: Vec<leporello.Photo>, fonts: leporello.font.Fonts, title: str) -> Vec<u8> needs { std.sys.Fs } fails { leporello.photo.Unreadable } {
+    let o = Out { b: std.bytes.Bytes.new(), at: [] }
+    // CEWE asks for PDF 1.3. The second line marks the file as binary.
+    o.b.push_str("%PDF-1.3\n")
+    o.b.push_bytes(b"%\xe2\xe3\xcf\xd3\n")
+    let root = reserve(mut o)
+    let tree = reserve(mut o)
+    let info = reserve(mut o)
+    let used = ""
+    for i in 0..fonts.all.len() {
+        let id = reserve(mut o)
+        add_font(mut o, id, fonts.all[i])
+        used.push("/F$i $id 0 R ")
+    }
+    let pics = ""
+    for p in photos {
+        let want = wanted(sheets, p.id)
+        if want <= 0.0 { continue }
+        let id = reserve(mut o)
+        embed(mut o, id, p, want)?
+        pics.push("/P${p.id} $id 0 R ")
+    }
+    let kids = ""
+    for s in sheets {
+        let body = std.bytes.Bytes.new()
+        nums(mut body, [K, 0.0, 0.0, 0.0 - K, 0.0, s.h * K], "cm")
+        for part in s.parts { draw(part, fonts, photos, mut body) }
+        let content = reserve(mut o)
+        packed(mut o, content, "", body)
+        let page = reserve(mut o)
+        let t = s.trim * K
+        plain(mut o, page, "<< /Type /Page /Parent $tree 0 R /MediaBox [0 0 ${pts(s.w * K)} ${pts(s.h * K)}] /BleedBox [0 0 ${pts(s.w * K)} ${pts(s.h * K)}] /TrimBox [${pts(t)} ${pts(t)} ${pts(s.w * K - t)} ${pts(s.h * K - t)}] /Resources << /Font << $used>> /XObject << $pics>> >> /Contents $content 0 R >>")
+        kids.push("$page 0 R ")
+    }
+    plain(mut o, tree, "<< /Type /Pages /Count ${sheets.len()} /Kids [$kids] >>")
+    plain(mut o, root, "<< /Type /Catalog /Pages $tree 0 R >>")
+    let name = std.bytes.Bytes.new()
+    for c in title.chars() { if c < 0x10000 { hex16(mut name, c.to_u64()) } }
+    plain(mut o, info, "<< /Title <FEFF${name.to_str() ?? ""}> /Producer (Leporello) /Trapped /False >>")
+    let xref = o.b.len()
+    o.b.push_str("xref\n0 ${o.at.len() + 1}\n0000000000 65535 f \n")
+    for i in 0..o.at.len() {
+        let n = "${o.at[i]}"
+        for _p in n.len()..10 { o.b.push_byte('0') }
+        o.b.push_str("$n 00000 n \n")
+    }
+    o.b.push_str("trailer\n<< /Size ${o.at.len() + 1} /Root $root 0 R /Info $info 0 R >>\nstartxref\n$xref\n%%EOF\n")
+    std.bytes.Bytes.into_vec(move o.b)
+}

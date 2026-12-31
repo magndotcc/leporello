@@ -1,0 +1,113 @@
+/// Lays pages out on the sheets each printer wants.
+namespace leporello.export
+
+/// The size of a wraparound cover, all in millimetres from its left edge.
+@derive(Copy, Show)
+pub struct Cover {
+    pub w: f64
+    pub h: f64
+    pub back_x: f64
+    pub front_x: f64
+    pub top: f64
+    pub spine_x: f64
+    pub spine_w: f64
+    /// How far the picture runs past the front and back, to be cut or folded around the board.
+    pub wrap: f64
+}
+
+/// Our own estimate, for previews and for CEWE. Gelato's sizes come from its API when ordering.
+pub fn cover(p: leporello.Product, inner: u64) -> Cover {
+    let wrap = if p.hard { 15.0 } else { p.bleed }
+    let spine = p.spine(inner)
+    Cover { w: 2.0 * wrap + 2.0 * p.w + spine, h: 2.0 * wrap + p.h, back_x: wrap, front_x: wrap + p.w + spine, top: wrap, spine_x: wrap + p.w, spine_w: spine, wrap }
+}
+
+/// Pictures that reach the edge of the page have to reach the edge of the wrap too.
+priv fn stretch(marks: Vec<leporello.scene.Mark>, w: f64, h: f64, bleed: f64, wrap: f64) -> Vec<leporello.scene.Mark> {
+    let more = wrap - bleed
+    if more <= 0.0 { return marks.clone() }
+    let out: Vec<leporello.scene.Mark> = []
+    for m in marks {
+        match m {
+            .Rect { x, y, w: rw, h: rh, fill, turn } => {
+                let l = if x <= 0.01 - bleed { more } else { 0.0 }
+                let t = if y <= 0.01 - bleed { more } else { 0.0 }
+                let r = if x + rw >= w + bleed - 0.01 { more } else { 0.0 }
+                let b = if y + rh >= h + bleed - 0.01 { more } else { 0.0 }
+                out.push(.Rect { x: x - l, y: y - t, w: rw + l + r, h: rh + t + b, fill, turn })
+            }
+            .Photo { x, y, w: pw, h: ph, photo, u0, v0, u1, v1, turn } => {
+                let l = if x <= 0.01 - bleed { more } else { 0.0 }
+                let t = if y <= 0.01 - bleed { more } else { 0.0 }
+                let r = if x + pw >= w + bleed - 0.01 { more } else { 0.0 }
+                let b = if y + ph >= h + bleed - 0.01 { more } else { 0.0 }
+                // Enlarge a little around the middle so nothing is distorted.
+                let grow = std.num.max((pw + l + r) / pw, (ph + t + b) / ph)
+                let nw = (u1 - u0) / grow * ((pw + l + r) / pw)
+                let nh = (v1 - v0) / grow * ((ph + t + b) / ph)
+                let cu = (u0 + u1) / 2.0
+                let cv = (v0 + v1) / 2.0
+                out.push(.Photo { x: x - l, y: y - t, w: pw + l + r, h: ph + t + b, photo, u0: cu - nw / 2.0, v0: cv - nh / 2.0, u1: cu + nw / 2.0, v1: cv + nh / 2.0, turn })
+            }
+            _ => out.push(m.clone())
+        }
+    }
+    out
+}
+
+pub fn cover_sheet(p: leporello.Project, product: leporello.Product, fonts: leporello.font.Fonts, c: Cover) -> leporello.pdf.Sheet {
+    let last = p.pages.len() - 1
+    let front = stretch(leporello.scene.build(p, 0, fonts, product.w, product.h, product.bleed), product.w, product.h, product.bleed, c.wrap)
+    let back = stretch(leporello.scene.build(p, last, fonts, product.w, product.h, product.bleed), product.w, product.h, product.bleed, c.wrap)
+    let mid = c.spine_x + c.spine_w / 2.0
+    let ground = leporello.scene.rgb(p.pages[0].background)
+    let spine: Vec<leporello.scene.Mark> = [.Rect { x: 0.0, y: 0.0, w: c.w, h: c.h, fill: ground, turn: leporello.scene.Turn {} }]
+    if c.spine_w >= 6.0 && !p.title.is_empty() {
+        let size = std.num.min(c.spine_w * 0.45, 5.0)
+        let f = leporello.font.index("serif", false)
+        let long = fonts.all[f].width(p.title, size)
+        let y = c.h / 2.0
+        // Reads from top to bottom, so it's upright when the book lies face up.
+        spine.push(.Text { x: mid - long / 2.0, y: y + size * 0.35, size, font: f, text: p.title.clone(), ink: leporello.scene.Rgb { r: 31, g: 31, b: 31 }, turn: leporello.scene.Turn { deg: 90.0, cx: mid, cy: y } })
+    }
+    let full_back = c.back_x + product.w
+    leporello.pdf.Sheet {
+        w: c.w, h: c.h, trim: c.wrap
+        parts: [
+            leporello.pdf.Part { marks: move back, dx: c.back_x, dy: c.top, cx: 0.0, cy: 0.0, cw: full_back, ch: c.h },
+            leporello.pdf.Part { marks: move front, dx: c.front_x, dy: c.top, cx: c.front_x, cy: 0.0, cw: c.w - c.front_x, ch: c.h },
+            leporello.pdf.Part { marks: move spine, cx: full_back, cy: 0.0, cw: c.front_x - full_back, ch: c.h },
+        ]
+    }
+}
+
+pub fn page_sheet(p: leporello.Project, i: u64, product: leporello.Product, fonts: leporello.font.Fonts) -> leporello.pdf.Sheet {
+    let b = product.bleed
+    let w = product.w + 2.0 * b
+    let h = product.h + 2.0 * b
+    let marks = leporello.scene.build(p, i, fonts, product.w, product.h, b)
+    leporello.pdf.Sheet { w, h, trim: b, parts: [leporello.pdf.Part { marks: move marks, dx: b, dy: b, cx: 0.0, cy: 0.0, cw: w, ch: h }] }
+}
+
+priv fn blank(product: leporello.Product) -> leporello.pdf.Sheet {
+    leporello.pdf.Sheet { w: product.w + 2.0 * product.bleed, h: product.h + 2.0 * product.bleed, trim: product.bleed }
+}
+
+/// One file with everything. Books start with the wraparound cover and have blank endpapers.
+pub fn single(p: leporello.Project, product: leporello.Product, fonts: leporello.font.Fonts, c: Cover) -> Vec<leporello.pdf.Sheet> {
+    let out: Vec<leporello.pdf.Sheet> = []
+    if product.family == .Book && p.pages.len() > 2 {
+        out.push(cover_sheet(p, product, fonts, c))
+        out.push(blank(product))
+        for i in 1..p.pages.len() - 1 { out.push(page_sheet(p, i, product, fonts)) }
+        out.push(blank(product))
+    } else { for i in 0..p.pages.len() { out.push(page_sheet(p, i, product, fonts)) } }
+    out
+}
+
+/// The pages between the covers, for CEWE's second file.
+pub fn inner(p: leporello.Project, product: leporello.Product, fonts: leporello.font.Fonts) -> Vec<leporello.pdf.Sheet> {
+    let out: Vec<leporello.pdf.Sheet> = []
+    if p.pages.len() > 2 { for i in 1..p.pages.len() - 1 { out.push(page_sheet(p, i, product, fonts)) } }
+    out
+}

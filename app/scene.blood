@@ -1,0 +1,219 @@
+/// Turns a page into a flat list of shapes, text and photos. The PDF, the preview images and the
+/// editor all draw this same list, so what you see is what gets printed.
+namespace leporello.scene
+
+@derive(Copy, Eq, Show)
+pub struct Rgb { pub r: u8, pub g: u8, pub b: u8 }
+
+/// Turn by `deg` clockwise around (`cx`, `cy`).
+@derive(Copy)
+pub struct Turn { pub deg: f64 = 0.0, pub cx: f64 = 0.0, pub cy: f64 = 0.0 }
+
+/// Positions are millimetres from the page's top left corner, y down.
+pub enum Mark {
+    Rect { x: f64, y: f64, w: f64, h: f64, fill: Rgb, turn: Turn }
+    /// `y` is the baseline; `size` is in millimetres.
+    Text { x: f64, y: f64, size: f64, font: u64, text: str, ink: Rgb, turn: Turn }
+    /// The frame, and the part of the photo it shows as fractions of the upright photo.
+    Photo { x: f64, y: f64, w: f64, h: f64, photo: u64, u0: f64, v0: f64, u1: f64, v1: f64, turn: Turn }
+    /// A frame that still needs a photo. Never printed.
+    Empty { x: f64, y: f64, w: f64, h: f64, turn: Turn }
+}
+
+pub const MM_PER_PT: f64 = 0.352777778
+
+priv fn hex(c: u8) -> u8 {
+    if c >= '0' && c <= '9' { c - '0' }
+    else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+    else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+    else { 0 }
+}
+
+pub fn is_color(s: str) -> bool {
+    if s.len() != 7 || s.byte(0) != '#' { return false }
+    for i in 1..7 {
+        let c = s.byte(i)
+        if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) { return false }
+    }
+    true
+}
+
+/// Reads #rrggbb; anything else is black.
+pub fn rgb(s: str) -> Rgb {
+    if !is_color(s) { return Rgb { r: 0, g: 0, b: 0 } }
+    Rgb { r: hex(s.byte(1)) * 16 + hex(s.byte(2)), g: hex(s.byte(3)) * 16 + hex(s.byte(4)), b: hex(s.byte(5)) * 16 + hex(s.byte(6)) }
+}
+
+priv fn blend(x: u8, y: u8, part: f64) -> u8 { std.f64.round(x.to_f64() * (1.0 - part) + y.to_f64() * part).to_u8() }
+
+pub fn mix(a: Rgb, b: Rgb, part: f64) -> Rgb {
+    Rgb { r: blend(a.r, b.r, part), g: blend(a.g, b.g, part), b: blend(a.b, b.b, part) }
+}
+
+/// Which part of a photo a frame shows: fills the frame, then zooms and shifts.
+pub fn crop(pw: f64, ph: f64, w: f64, h: f64, zoom: f64, fx: f64, fy: f64) -> (f64, f64, f64, f64) {
+    if pw <= 0.0 || ph <= 0.0 || w <= 0.0 || h <= 0.0 { return (0.0, 0.0, 1.0, 1.0) }
+    let z = std.num.clamp(zoom, 1.0, 10.0)
+    let photo = pw / ph
+    let frame = w / h
+    let u = (if photo > frame { frame / photo } else { 1.0 }) / z
+    let v = (if photo > frame { 1.0 } else { photo / frame }) / z
+    let u0 = std.num.clamp(fx, 0.0, 1.0) * (1.0 - u)
+    let v0 = std.num.clamp(fy, 0.0, 1.0) * (1.0 - v)
+    (u0, v0, u0 + u, v0 + v)
+}
+
+/// The lowest resolution, in pixels per inch, a photo has in its frame.
+pub fn sharpness(p: leporello.Photo, item: leporello.Item) -> f64 {
+    let c = crop(p.w.to_f64(), p.h.to_f64(), item.w, item.h, item.zoom, item.focus_x, item.focus_y)
+    if item.w <= 0.0 { return 0.0 }
+    (c.2 - c.0) * p.w.to_f64() / (item.w / 25.4)
+}
+
+pub fn build(p: leporello.Project, index: u64, fonts: leporello.font.Fonts, w: f64, h: f64, bleed: f64) -> Vec<Mark> {
+    let out: Vec<Mark> = []
+    if index >= p.pages.len() { return out }
+    let page = p.pages[index]
+    out.push(.Rect { x: 0.0 - bleed, y: 0.0 - bleed, w: w + 2.0 * bleed, h: h + 2.0 * bleed, fill: rgb(page.background), turn: Turn {} })
+    let ground = rgb(page.background)
+    for it in page.items {
+        let turn = Turn { deg: it.turn, cx: it.x + it.w / 2.0, cy: it.y + it.h / 2.0 }
+        match it.kind {
+            .Shape => out.push(.Rect { x: it.x, y: it.y, w: it.w, h: it.h, fill: rgb(it.color), turn })
+            .Photo => {
+                if p.photo_index(it.photo) is .Some(i) {
+                    let ph = p.photos[i]
+                    let c = crop(ph.w.to_f64(), ph.h.to_f64(), it.w, it.h, it.zoom, it.focus_x, it.focus_y)
+                    out.push(.Photo { x: it.x, y: it.y, w: it.w, h: it.h, photo: ph.id, u0: c.0, v0: c.1, u1: c.2, v1: c.3, turn })
+                } else { out.push(.Empty { x: it.x, y: it.y, w: it.w, h: it.h, turn }) }
+            }
+            .Text => text(it, fonts, turn, mut out)
+            .Month => month(p, it, fonts, ground, turn, mut out)
+            .Year => year(p, it, fonts, ground, turn, mut out)
+        }
+    }
+    out
+}
+
+priv fn line(fonts: leporello.font.Fonts, font: u64, text: str, x: f64, w: f64, y: f64, size: f64, align: leporello.Align, ink: Rgb, turn: Turn, mut out: Vec<Mark>) {
+    if text.is_empty() { return }
+    let own = fonts.all[font].width(text, size)
+    let left = match align { .Left => x, .Center => x + (w - own) / 2.0, .Right => x + w - own }
+    out.push(.Text { x: left, y, size, font, text: text.clone(), ink, turn })
+}
+
+priv fn text(it: leporello.Item, fonts: leporello.font.Fonts, turn: Turn, mut out: Vec<Mark>) {
+    let font = leporello.font.index(it.font, it.bold)
+    let size = it.size * MM_PER_PT
+    let y = it.y + size * 1.07
+    for l in fonts.all[font].wrap(it.text, size, it.w) {
+        line(fonts, font, l, it.x, it.w, y, size, it.align, rgb(it.color), turn, mut out)
+        y += size * 1.35
+    }
+}
+
+/// Accent for Sundays and public holidays.
+const RED: Rgb = Rgb { r: 178, g: 58, b: 46 }
+
+/// Shortens text with an ellipsis until it fits.
+priv fn fit(f: leporello.font.Font, text: str, size: f64, w: f64) -> str {
+    if f.width(text, size) <= w { return text.clone() }
+    let end = text.len()
+    while end > 0 {
+        end = text.floor_char_boundary(end - 1)
+        let t = "${text[..end].trim()}…"
+        if f.width(t, size) <= w { return t }
+    }
+    ""
+}
+
+/// A month with its name, weekday row and a grid of days with holiday names.
+priv fn month(p: leporello.Project, it: leporello.Item, fonts: leporello.font.Fonts, ground: Rgb, turn: Turn, mut out: Vec<Mark>) {
+    if it.month < 1 || it.month > 12 { return }
+    let ink = rgb(it.color)
+    let quiet = mix(ground, ink, 0.55)
+    let rule = mix(ground, ink, 0.18)
+    let plain = leporello.font.index(it.font, false)
+    let bold = leporello.font.index(it.font, true)
+    let head = std.num.min(it.h * 0.16, it.w * 0.09)
+    let name = leporello.dates.month_name(it.month, p.lang)
+    line(fonts, bold, name, it.x, it.w, it.y + head * 0.72, head * 0.8, .Left, ink, turn, mut out)
+    line(fonts, plain, "${it.year}", it.x, it.w, it.y + head * 0.72, head * 0.8, .Right, quiet, turn, mut out)
+    let first = leporello.dates.weekday(leporello.dates.Date { y: it.year, m: it.month, d: 1 })
+    let days = leporello.dates.month_len(it.year, it.month)
+    let rows = (first + days + 6) / 7
+    let cw = it.w / 7.0
+    let top = it.y + head * 1.1
+    let names = std.num.min(it.h * 0.07, cw * 0.28)
+    for d in 0i64..7 {
+        let c = if d == 6 { RED } else { quiet }
+        line(fonts, plain, leporello.dates.day_name(d, p.lang), it.x + d.to_f64() * cw, cw, top + names * 0.72, names * 0.72, .Left, c, turn, mut out)
+    }
+    let grid = top + names * 1.1
+    let rh = (it.y + it.h - grid) / rows.to_f64()
+    let num = std.num.min(rh * 0.42, cw * 0.38)
+    let small = std.num.min(rh * 0.17, cw * 0.13)
+    let hs = leporello.dates.holidays(it.year, p.state)
+    for r in 0i64..rows { out.push(.Rect { x: it.x, y: grid + r.to_f64() * rh, w: it.w, h: 0.2, fill: rule, turn }) }
+    for d in 1i64..=days {
+        let slot = first + d - 1
+        let x = it.x + (slot % 7).to_f64() * cw
+        let y = grid + (slot / 7).to_f64() * rh
+        let day = leporello.dates.Date { y: it.year, m: it.month, d }
+        let label = ""
+        let off = false
+        if !p.state.is_empty() {
+            for h in hs { if h.date == day {
+                label = if p.lang == "de" { h.de.clone() } else { h.en.clone() }
+                off = !h.partly
+            } }
+        }
+        let red = off || slot % 7 == 6
+        line(fonts, plain, "$d", x, cw, y + num * 1.05, num, .Left, if red { RED } else { ink }, turn, mut out)
+        if !label.is_empty() {
+            let t = fit(fonts.all[plain], label, small, cw * 0.95)
+            line(fonts, plain, t, x, cw, y + num * 1.05 + small * 1.4, small, .Left, if off { RED } else { quiet }, turn, mut out)
+        }
+    }
+}
+
+/// Twelve columns, one row per day.
+priv fn year(p: leporello.Project, it: leporello.Item, fonts: leporello.font.Fonts, ground: Rgb, turn: Turn, mut out: Vec<Mark>) {
+    let ink = rgb(it.color)
+    let quiet = mix(ground, ink, 0.55)
+    let rule = mix(ground, ink, 0.18)
+    let shade = mix(ground, ink, 0.06)
+    let plain = leporello.font.index(it.font, false)
+    let bold = leporello.font.index(it.font, true)
+    let cw = it.w / 12.0
+    let rh = it.h / 32.5
+    let size = std.num.min(rh * 0.62, cw * 0.14)
+    for k in 0i64..12 {
+        let ym = leporello.dates.month_after(it.year, std.num.max(it.month, 1), k)
+        let x = it.x + k.to_f64() * cw
+        let title = leporello.dates.month_name(ym.1, p.lang)
+        line(fonts, bold, title, x, cw - 1.0, it.y + rh * 0.95, std.num.min(rh * 0.8, cw * 0.16), .Left, ink, turn, mut out)
+        let hs = if p.state.is_empty() { [] } else { leporello.dates.holidays(ym.0, p.state) }
+        for d in 1i64..=leporello.dates.month_len(ym.0, ym.1) {
+            let day = leporello.dates.Date { y: ym.0, m: ym.1, d }
+            let wd = leporello.dates.weekday(day)
+            let y = it.y + rh * 1.5 + (d - 1).to_f64() * rh
+            if wd >= 5 { out.push(.Rect { x, y, w: cw - 1.0, h: rh, fill: shade, turn }) }
+            out.push(.Rect { x, y, w: cw - 1.0, h: 0.15, fill: rule, turn })
+            let label = ""
+            let off = false
+            for h in hs { if h.date == day {
+                label = if p.lang == "de" { h.de.clone() } else { h.en.clone() }
+                off = !h.partly
+            } }
+            let c = if off || wd == 6 { RED } else { ink }
+            let base = y + rh * 0.72
+            line(fonts, plain, "$d", x + 0.6, cw, base, size, .Left, c, turn, mut out)
+            line(fonts, plain, leporello.dates.day_name(wd, p.lang), x + size * 1.7, cw, base, size * 0.8, .Left, quiet, turn, mut out)
+            if !label.is_empty() {
+                let t = fit(fonts.all[plain], label, size * 0.62, cw - size * 3.9 - 1.0)
+                line(fonts, plain, t, x + size * 3.8, cw, base, size * 0.62, .Left, if off { RED } else { quiet }, turn, mut out)
+            }
+        }
+    }
+}

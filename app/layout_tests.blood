@@ -1,0 +1,70 @@
+namespace leporello.layout
+
+test "layouts fill the page, stay inside it and never overlap" {
+    let sets: Vec<Vec<f64>> = []
+    sets.push([1.5])
+    sets.push([1.5, 0.66])
+    sets.push([1.5, 1.5, 0.66])
+    sets.push([0.66, 0.66, 1.5, 1.0])
+    sets.push([1.5, 1.5, 1.5, 1.5, 0.75, 1.3])
+    for shapes in sets {
+        let all = options(shapes, 180.0, 180.0, 3.0)
+        assert !all.is_empty()
+        for cells in all {
+            let area: f64 = 0.0
+            for c in cells {
+                assert c.w > 0.0 && c.h > 0.0
+                assert c.x >= -0.001 && c.y >= -0.001 && c.x + c.w <= 180.001 && c.y + c.h <= 180.001
+                area += c.w * c.h
+            }
+            for i in 0..cells.len() { for k in i + 1..cells.len() {
+                let a = cells[i]
+                let b = cells[k]
+                assert a.x + a.w <= b.x + 0.001 || b.x + b.w <= a.x + 0.001 || a.y + a.h <= b.y + 0.001 || b.y + b.h <= a.y + 0.001
+            } }
+            assert area > 180.0 * 180.0 * 0.85
+        }
+    }
+}
+
+priv fn shot(id: u64, taken: i64, look: u64, sharp: f64) -> leporello.Photo {
+    leporello.Photo { id, path: "$id.jpg", w: 3000, h: 2000, taken, look, sharp }
+}
+
+test "of a burst only the sharpest is kept, and order is by time" {
+    let good = choose([shot(1, 1000, 0, 50.0), shot(2, 1002, 1, 90.0), shot(3, 500, 0xffff, 40.0), shot(4, 90000, 0, 60.0)])
+    assert good.len() == 3
+    assert good[0].id == 3 && good[1].id == 2 && good[2].id == 4
+}
+
+test "every photo lands on exactly one page and events start new pages" {
+    let taken: Vec<i64> = []
+    for i in 0i64..40 { taken.push(if i < 21 { i * 60 } else { 900000 + i * 60 }) }
+    let cuts = spread(taken, 20)
+    assert cuts.len() == 21 && cuts[0] == 0 && cuts[20] == 40
+    for i in 1..cuts.len() { assert cuts[i] >= cuts[i - 1] }
+    assert cuts.contains(21)
+}
+
+test "a draft of every product has an allowed number of pages" {
+    for product in leporello.products() {
+        let p = leporello.Project { title: "Test", product: product.id.clone(), year: 2027, month: 1 }
+        for i in 1u64..=20 { p.photos.push(shot(i, i.to_i64() * 86400 * 17, i * 0x1234567, 50.0 + i.to_f64())) }
+        p.next_id = 100
+        draft(mut p, product)
+        let inner = if product.family == .Book { p.pages.len() - 2 } else { p.pages.len() }
+        assert product.fit_pages(inner) == inner
+        let ids: Set<u64> = Set.new()
+        for page in p.pages { for it in page.items { assert ids.insert(it.id) } }
+    }
+}
+
+test "calendar photos go to the month they were taken in" {
+    let product = leporello.product("wall-a4") ?? { fail std.Malformed { at: 0 } }
+    let p = leporello.Project { title: "", product: "wall-a4", year: 2027, month: 1 }
+    p.photos.push(shot(1, leporello.dates.to_days(leporello.dates.Date { y: 2026, m: 1, d: 5 }) * 86400, 1, 900.0))
+    p.photos.push(shot(2, leporello.dates.to_days(leporello.dates.Date { y: 2026, m: 5, d: 5 }) * 86400, 0xff00, 50.0))
+    p.next_id = 10
+    draft(mut p, product)
+    assert p.pages[5].items[0].photo == 2
+}

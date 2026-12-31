@@ -1,0 +1,157 @@
+/// Projects on disk. The window, the command line and agents all change them through here, one at a time.
+namespace leporello.store
+
+pub struct Refused { pub why: str }
+
+/// How many earlier versions of a project are kept.
+const KEEP: u64 = 60
+
+pub fn home() -> str needs { std.sys.Env } fails { Refused } {
+    if std.sys.Env.var("LEPORELLO_HOME") is .Some(dir) { if !dir.is_empty() { return dir } }
+    match std.os.target() {
+        .Windows => { if std.sys.Env.var("LOCALAPPDATA") is .Some(d) { return std.path.join(d, "Leporello") } }
+        .MacOs => { if std.sys.Env.var("HOME") is .Some(d) { return std.path.join(d, "Library/Application Support/Leporello") } }
+        _ => {
+            if std.sys.Env.var("XDG_DATA_HOME") is .Some(d) { if !d.is_empty() { return std.path.join(d, "leporello") } }
+            if std.sys.Env.var("HOME") is .Some(d) { return std.path.join(d, ".local/share/leporello") }
+        }
+    }
+    fail Refused { why: "Can't tell where your home folder is. Set LEPORELLO_HOME." }
+}
+
+/// Project names become file names, so only a safe set of characters is allowed.
+pub fn valid_name(name: str) -> bool {
+    if name.is_empty() || name.len() > 80 { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') { return false }
+    }
+    true
+}
+
+pub fn name_for(title: str) -> str {
+    let out = ""
+    let gap = false
+    let low = title.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("Ä", "ae").replace("Ö", "oe").replace("Ü", "ue").replace("ß", "ss")
+    for i in 0..low.len() {
+        let c = low.byte(i)
+        let l = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+        if (l >= 'a' && l <= 'z') || (l >= '0' && l <= '9') {
+            if gap && !out.is_empty() { out.push("-") }
+            gap = false
+            if out.len() < 60 { out.push(low_char(l)) }
+        } else { gap = true }
+    }
+    if out.is_empty() { "project" } else { out }
+}
+priv fn low_char(c: u8) -> str { let b = std.bytes.Bytes.new(); b.push_byte(c); b.to_str() ?? "" }
+
+pub fn dir(home: str) -> str { std.path.join(home, "projects") }
+pub fn path(home: str, name: str) -> str { std.path.join(dir(home), "$name.json") }
+priv fn past(home: str, name: str) -> str { std.path.join(std.path.join(home, "history"), name) }
+
+priv fn io(e: std.sys.IoError) -> Refused { Refused { why: "${e.path}: ${e.kind.message()}" } }
+
+pub fn list(home: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(dir(home)) ?? [] {
+        if e.name.ends_with(".json") {
+            let n = e.name[..e.name.len() - 5].clone()
+            if valid_name(n) { out.push(move n) }
+        }
+    }
+    out.sort()
+    out
+}
+
+pub fn load(home: str, name: str) -> leporello.Project needs { std.sys.Fs } fails { Refused } {
+    if !valid_name(name) { fail Refused { why: "\"$name\" isn't a project name. Names use a-z, 0-9 and dashes." } }
+    let text = std.sys.Fs.read_text(path(home, name)) catch { _ => { fail Refused { why: "There is no project called \"$name\"." } } }
+    let p = std.json.decode<leporello.Project>(text) catch { std.json.Bad { .. } => { fail Refused { why: "The file of \"$name\" is damaged. Use undo to go back to the last good version." } } }
+    if p.format > leporello.FORMAT { fail Refused { why: "\"$name\" was made with a newer Leporello. Update to open it." } }
+    p
+}
+
+/// Held while a project is read, changed and written.
+priv fn lock(home: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
+    std.sys.Fs.make_dir_all(dir(home)) catch { e => { fail io(e) } }
+    let fd = std.sys.Fs.open(std.path.join(home, "lock"), .ReadWriteCreate) catch { e => { fail io(e) } }
+    try { std.sys.Fs.lock(fd, .Exclusive)? } catch { e => { std.sys.Fs.close_quiet(move fd); fail io(e) } }
+    fd
+}
+
+priv fn versions(home: str, name: str) -> Vec<u64> needs { std.sys.Fs } {
+    let out: Vec<u64> = []
+    for e in std.sys.Fs.list(past(home, name)) ?? [] {
+        if e.name.ends_with(".json") {
+            let n: Option<u64> = try std.num.parse_u64(e.name[..e.name.len() - 5])
+            if n is .Some(v) { out.push(v) }
+        }
+    }
+    out.sort()
+    out
+}
+
+priv fn put(home: str, name: str, p: leporello.Project) needs { std.sys.Fs } fails { Refused } {
+    std.sys.Fs.write_atomic(path(home, name), std.json.encode(p)) catch { e => { fail io(e) } }
+}
+
+pub fn create(home: str, move p: leporello.Project) -> str needs { std.sys.Fs } fails { Refused } {
+    let fd = lock(home)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let base = name_for(p.title)
+    let name = base.clone()
+    let n: u64 = 2
+    while std.sys.Fs.exists(path(home, name)) ?? false { name = "$base-$n"; n += 1 }
+    p.rev = 1
+    put(home, name, p)?
+    name
+}
+
+/// Reads the latest version, lets `f` change it, and saves it with the old version kept for undo.
+pub fn change<E>(home: str, name: str, f: (mut leporello.Project) -> () fails E) -> leporello.Project needs { std.sys.Fs } fails { Refused, E } {
+    let fd = lock(home)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let p = load(home, name)?
+    let before = std.json.encode(p)
+    let rev = p.rev
+    f(mut p)?
+    p.rev = rev + 1
+    let old = past(home, name)
+    std.sys.Fs.make_dir_all(old) catch { e => { fail io(e) } }
+    std.sys.Fs.write_atomic(std.path.join(old, "$rev.json"), before) catch { e => { fail io(e) } }
+    let all = versions(home, name)
+    if all.len() > KEEP { for i in 0..all.len() - KEEP { std.sys.Fs.remove(std.path.join(old, "${all[i]}.json")) ?? () } }
+    put(home, name, p)?
+    p
+}
+
+/// Goes back one change. Works for changes made by agents too.
+pub fn undo(home: str, name: str) -> leporello.Project needs { std.sys.Fs } fails { Refused } {
+    if !valid_name(name) { fail Refused { why: "\"$name\" isn't a project name." } }
+    let fd = lock(home)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let all = versions(home, name)
+    if all.is_empty() { fail Refused { why: "Nothing to undo." } }
+    let v = all[all.len() - 1]
+    let file = std.path.join(past(home, name), "$v.json")
+    let text = std.sys.Fs.read_text(file) catch { _ => { fail Refused { why: "The earlier version can't be read." } } }
+    let p = std.json.decode<leporello.Project>(text) catch { std.json.Bad { .. } => { fail Refused { why: "The earlier version is damaged." } } }
+    // The number still goes up, so an open window notices.
+    let now = load(home, name) catch { Refused { .. } => leporello.Project { title: "", product: "", rev: v + 1 } }
+    p.rev = now.rev + 1
+    put(home, name, p)?
+    std.sys.Fs.remove(file) ?? ()
+    p
+}
+
+pub fn remove(home: str, name: str) needs { std.sys.Fs } fails { Refused } {
+    if !valid_name(name) { fail Refused { why: "\"$name\" isn't a project name." } }
+    let fd = lock(home)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let bin = std.path.join(home, "deleted")
+    std.sys.Fs.make_dir_all(bin) catch { e => { fail io(e) } }
+    let n: u64 = 1
+    while std.sys.Fs.exists(std.path.join(bin, "$name-$n.json")) ?? false { n += 1 }
+    std.sys.Fs.rename(path(home, name), std.path.join(bin, "$name-$n.json")) catch { e => { fail io(e) } }
+}

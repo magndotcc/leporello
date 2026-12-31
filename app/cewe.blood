@@ -1,0 +1,9 @@
+/// Opens CEWE photo books.
+namespace leporello.cewe
+
+pub struct Opened { pub project: leporello.Project, pub left_out: Vec<str> }
+
+pub fn open(path: str, home: str) -> Opened needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let _ = home
+    fail leporello.store.Refused { why: "Can't open $path yet." }
+}

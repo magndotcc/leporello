@@ -1,0 +1,310 @@
+/// Reads TrueType fonts: glyph lookup, widths and outlines, for both print and preview.
+namespace leporello.font
+
+pub struct BadFont { pub what: str }
+
+pub struct Font {
+    pub data: Vec<u8>
+    pub name: str
+    pub units: f64
+    pub ascent: f64
+    pub descent: f64
+    pub glyphs: u64
+    pub bbox: [i64; 4]
+    priv long_loca: bool
+    priv loca: u64
+    priv glyf: u64
+    priv hmtx: u64
+    priv hmetrics: u64
+    /// Start of the format 4 character map.
+    priv cmap: u64
+}
+
+priv fn be16(d: [u8], at: u64) -> u64 { if at + 2 > d.len() { 0 } else { std.bytes.load_u16_be(d, at).to_u64() } }
+priv fn be32(d: [u8], at: u64) -> u64 { if at + 4 > d.len() { 0 } else { std.bytes.load_u32_be(d, at).to_u64() } }
+priv fn s16(d: [u8], at: u64) -> i64 {
+    let v = be16(d, at).to_i64()
+    if v >= 32768 { v - 65536 } else { v }
+}
+
+/// Offset and length of a table.
+pub fn table(d: [u8], tag: str) -> Option<(u64, u64)> {
+    let n = be16(d, 4)
+    for i in 0..n {
+        let at = 12 + i * 16
+        if at + 16 > d.len() { return .None }
+        if std.bytes.eq(d[at..at + 4], tag) {
+            let off = be32(d, at + 8)
+            let len = be32(d, at + 12)
+            if off + len > d.len() { return .None }
+            return .Some((off, len))
+        }
+    }
+    .None
+}
+
+priv fn need(d: [u8], tag: str) -> u64 fails { BadFont } {
+    if table(d, tag) is .Some(t) { t.0 } else { fail BadFont { what: "no $tag table" } }
+}
+
+pub fn parse(move data: Vec<u8>, name: str) -> Font fails { BadFont } {
+    let head = need(data, "head")?
+    let hhea = need(data, "hhea")?
+    let maxp = need(data, "maxp")?
+    let loca = need(data, "loca")?
+    let glyf = need(data, "glyf")?
+    let hmtx = need(data, "hmtx")?
+    let cmap = need(data, "cmap")?
+    let found: u64 = 0
+    for i in 0..be16(data, cmap + 2) {
+        let sub = cmap + be32(data, cmap + 4 + i * 8 + 4)
+        if be16(data, sub) == 4 { found = sub }
+    }
+    if found == 0 { fail BadFont { what: "no usable character map" } }
+    let units = be16(data, head + 18)
+    if units == 0 { fail BadFont { what: "no unit size" } }
+    Font {
+        name: name.clone()
+        units: units.to_f64()
+        ascent: s16(data, hhea + 4).to_f64()
+        descent: s16(data, hhea + 6).to_f64()
+        glyphs: be16(data, maxp + 4)
+        bbox: [s16(data, head + 36), s16(data, head + 38), s16(data, head + 40), s16(data, head + 42)]
+        long_loca: be16(data, head + 50) == 1
+        loca, glyf, hmtx
+        hmetrics: be16(data, hhea + 34)
+        cmap: found
+        data: move data
+    }
+}
+
+/// The glyph for a character, or 0 (a box) when the font doesn't have it.
+pub fn Font.glyph(f: Font, ch: u32) -> u64 {
+    let c = ch.to_u64()
+    if c > 0xffff { return 0 }
+    let d = f.data.view_of()
+    let t = f.cmap
+    let segs = be16(d, t + 6) / 2
+    let ends = t + 14
+    let starts = ends + segs * 2 + 2
+    let deltas = starts + segs * 2
+    let ranges = deltas + segs * 2
+    for i in 0..segs {
+        if be16(d, ends + i * 2) < c { continue }
+        let start = be16(d, starts + i * 2)
+        if start > c { return 0 }
+        let delta = be16(d, deltas + i * 2)
+        let range = be16(d, ranges + i * 2)
+        if range == 0 { return (c + delta) % 65536 }
+        let g = be16(d, ranges + i * 2 + range + (c - start) * 2)
+        return if g == 0 { 0 } else { (g + delta) % 65536 }
+    }
+    0
+}
+
+/// Advance width in font units.
+pub fn Font.advance(f: Font, glyph: u64) -> f64 {
+    if f.hmetrics == 0 { return 0.0 }
+    let i = if glyph < f.hmetrics { glyph } else { f.hmetrics - 1 }
+    be16(f.data, f.hmtx + i * 4).to_f64()
+}
+
+/// Width of one line of text, in the same unit as `size`.
+pub fn Font.width(f: Font, text: str, size: f64) -> f64 {
+    let sum = 0.0
+    for c in text.chars() { sum += f.advance(f.glyph(c)) }
+    sum * size / f.units
+}
+
+/// Where a glyph's outline starts and how long it is, inside the glyf table.
+pub fn Font.span(f: Font, glyph: u64) -> (u64, u64) {
+    if glyph >= f.glyphs { return (0, 0) }
+    let a = if f.long_loca { be32(f.data, f.loca + glyph * 4) } else { be16(f.data, f.loca + glyph * 2) * 2 }
+    let b = if f.long_loca { be32(f.data, f.loca + glyph * 4 + 4) } else { be16(f.data, f.loca + glyph * 2 + 2) * 2 }
+    if b <= a || f.glyf + b > f.data.len() { (0, 0) } else { (a, b - a) }
+}
+
+/// The glyphs a compound glyph is built from.
+pub fn Font.parts(f: Font, glyph: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let s = f.span(glyph)
+    if s.1 < 12 || s16(f.data, f.glyf + s.0) >= 0 { return out }
+    let at = f.glyf + s.0 + 10
+    while at + 4 <= f.data.len() {
+        let flags = be16(f.data, at)
+        out.push(be16(f.data, at + 2))
+        at += 4 + component_len(flags)
+        if flags & 0x20 == 0 { break }
+    }
+    out
+}
+
+priv fn component_len(flags: u64) -> u64 {
+    let n: u64 = if flags & 1 != 0 { 4 } else { 2 }
+    if flags & 8 != 0 { n += 2 } else if flags & 0x40 != 0 { n += 4 } else if flags & 0x80 != 0 { n += 8 }
+    n
+}
+
+priv fn f2dot14(d: [u8], at: u64) -> f64 { s16(d, at).to_f64() / 16384.0 }
+
+@derive(Copy)
+priv struct Dot { x: f64, y: f64, on: bool }
+
+/// Adds the glyph's outline in font units, with y pointing up.
+pub fn Font.outline(f: Font, glyph: u64, mut path: svg.PathBuf) { trace(f, glyph, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0], 0, mut path) }
+
+priv fn trace(f: Font, glyph: u64, m: [f64; 6], depth: u64, mut path: svg.PathBuf) {
+    let s = f.span(glyph)
+    if s.1 < 10 || depth > 5 { return }
+    let d = f.data.view_of()
+    let g = f.glyf + s.0
+    let contours = s16(d, g)
+    if contours < 0 {
+        let at = g + 10
+        while at + 4 <= d.len() {
+            let flags = be16(d, at)
+            let part = be16(d, at + 2)
+            let p = at + 4
+            let dx = 0.0
+            let dy = 0.0
+            let q = p
+            if flags & 1 != 0 {
+                if flags & 2 != 0 { dx = s16(d, p).to_f64(); dy = s16(d, p + 2).to_f64() }
+                q = p + 4
+            } else {
+                if flags & 2 != 0 { dx = s8(d, p); dy = s8(d, p + 1) }
+                q = p + 2
+            }
+            let a = 1.0
+            let b = 0.0
+            let c = 0.0
+            let e = 1.0
+            if flags & 8 != 0 { a = f2dot14(d, q); e = a }
+            else if flags & 0x40 != 0 { a = f2dot14(d, q); e = f2dot14(d, q + 2) }
+            else if flags & 0x80 != 0 { a = f2dot14(d, q); b = f2dot14(d, q + 2); c = f2dot14(d, q + 4); e = f2dot14(d, q + 6) }
+            let next: [f64; 6] = [
+                a * m[0] + b * m[2], a * m[1] + b * m[3],
+                c * m[0] + e * m[2], c * m[1] + e * m[3],
+                dx * m[0] + dy * m[2] + m[4], dx * m[1] + dy * m[3] + m[5],
+            ]
+            trace(f, part, next, depth + 1, mut path)
+            at += 4 + component_len(flags)
+            if flags & 0x20 == 0 { break }
+        }
+        return
+    }
+    let n = contours.to_u64()
+    if n == 0 { return }
+    let count = be16(d, g + 10 + (n - 1) * 2) + 1
+    let at = g + 10 + n * 2
+    at += 2 + be16(d, at)
+    let flags: Vec<u8> = []
+    while flags.len() < count {
+        if at >= d.len() { return }
+        let fl = d[at]
+        at += 1
+        flags.push(fl)
+        if fl & 8 != 0 {
+            if at >= d.len() { return }
+            let again = d[at].to_u64()
+            at += 1
+            for _i in 0..again { flags.push(fl) }
+        }
+    }
+    let xs: Vec<f64> = []
+    let v: i64 = 0
+    for i in 0..count {
+        let fl = flags[i]
+        if fl & 2 != 0 {
+            if at >= d.len() { return }
+            let by = d[at].to_i64()
+            v += if fl & 16 != 0 { by } else { 0 - by }
+            at += 1
+        } else if fl & 16 == 0 { v += s16(d, at); at += 2 }
+        xs.push(v.to_f64())
+    }
+    let dots: Vec<Dot> = []
+    v = 0
+    for i in 0..count {
+        let fl = flags[i]
+        if fl & 4 != 0 {
+            if at >= d.len() { return }
+            let by = d[at].to_i64()
+            v += if fl & 32 != 0 { by } else { 0 - by }
+            at += 1
+        } else if fl & 32 == 0 { v += s16(d, at); at += 2 }
+        let y = v.to_f64()
+        dots.push(Dot { x: xs[i] * m[0] + y * m[2] + m[4], y: xs[i] * m[1] + y * m[3] + m[5], on: fl & 1 != 0 })
+    }
+    let from: u64 = 0
+    for k in 0..n {
+        let to = be16(d, g + 10 + k * 2) + 1
+        if to > count || to <= from { return }
+        contour(dots.view_of()[from..to], mut path)
+        from = to
+    }
+}
+
+priv fn s8(d: [u8], at: u64) -> f64 {
+    if at >= d.len() { return 0.0 }
+    let v = d[at].to_i64()
+    (if v >= 128 { v - 256 } else { v }).to_f64()
+}
+
+priv fn mid(a: Dot, b: Dot) -> Dot { Dot { x: (a.x + b.x) / 2.0, y: (a.y + b.y) / 2.0, on: true } }
+
+priv fn contour(p: [Dot], mut path: svg.PathBuf) {
+    let n = p.len()
+    if n < 2 { return }
+    // Start on a point that is on the curve; two control points in a row imply one between them.
+    let first = if p[0].on { p[0] } else if p[n - 1].on { p[n - 1] } else { mid(p[0], p[n - 1]) }
+    path.move_to(first.x, first.y)
+    let ctrl: Option<Dot> = .None
+    for i in 0..n {
+        let q = p[i]
+        if i == 0 && q.on { continue }
+        if ctrl is .Some(c) {
+            if q.on { path.quad_to(c.x, c.y, q.x, q.y); ctrl = .None }
+            else { let h = mid(c, q); path.quad_to(c.x, c.y, h.x, h.y); ctrl = .Some(q) }
+        } else if q.on { path.line_to(q.x, q.y) }
+        else { ctrl = .Some(q) }
+    }
+    if ctrl is .Some(c) { path.quad_to(c.x, c.y, first.x, first.y) }
+    path.close()
+}
+
+/// The fonts every project can use: sans, sans bold, serif, serif bold.
+pub struct Fonts { pub all: Vec<Font> }
+
+pub fn Fonts.load() -> Fonts fails { BadFont } {
+    let all: Vec<Font> = []
+    all.push(unpack(leporello.font_data.SANS_REGULAR, "LeporelloSans")?)
+    all.push(unpack(leporello.font_data.SANS_BOLD, "LeporelloSans-Bold")?)
+    all.push(unpack(leporello.font_data.SERIF_REGULAR, "LeporelloSerif")?)
+    all.push(unpack(leporello.font_data.SERIF_BOLD, "LeporelloSerif-Bold")?)
+    Fonts { all: move all }
+}
+
+priv fn unpack(text: str, name: str) -> Font fails { BadFont } {
+    let data = std.enc.base64_decode_vec_with(text, .Standard, .Strict) catch { std.Malformed { .. } => { fail BadFont { what: "damaged font data" } } }
+    parse(move data, name)?
+}
+
+pub fn index(family: str, bold: bool) -> u64 {
+    (if family == "serif" { 2u64 } else { 0u64 }) + (if bold { 1u64 } else { 0u64 })
+}
+
+/// Breaks text into lines no wider than `max`, keeping the breaks the writer typed.
+pub fn Font.wrap(f: Font, text: str, size: f64, max: f64) -> Vec<str> {
+    let out: Vec<str> = []
+    for para in text.split("\n") {
+        let line = ""
+        for word in para.split(" ") {
+            let trial = if line.is_empty() { word.clone() } else { "$line $word" }
+            if line.is_empty() || f.width(trial, size) <= max { line = move trial }
+            else { out.push(move line); line = word.clone() }
+        }
+        out.push(move line)
+    }
+    out
+}

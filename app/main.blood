@@ -1,0 +1,116 @@
+/// The `leporello` command.
+namespace leporello
+
+priv fn quote(s: str) -> str { std.json.encode(s) }
+
+/// `--page 3 --paths ~/a --paths ~/b` as the JSON the operations take.
+pub fn flags(args: Vec<str>) -> str fails { leporello.store.Refused } {
+    if args.len() == 1 && args[0].starts_with("{") { return args[0].clone() }
+    let one: Vec<str> = []
+    let paths: Vec<str> = []
+    let photos: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        if !args[i].starts_with("--") || i + 1 >= args.len() { fail leporello.store.Refused { why: "Arguments look like --page 3, or one JSON object. \"${args[i]}\" doesn't fit." } }
+        let flag = args[i].clone()
+        let key = flag.replace("--", "").replace("-", "_")
+        let v = args[i + 1].clone()
+        i += 2
+        if key == "out" { continue }
+        if key == "paths" { paths.push(quote(v)); continue }
+        if key == "photos" { photos.push(v.clone()); continue }
+        let words = ["project", "title", "product", "lang", "state", "kind", "text", "font", "align", "color", "background", "printer", "dir", "path"]
+        let word = false
+        for w in words { if w == key { word = true } }
+        let raw = if word { quote(v) } else { v }
+        one.push("\"$key\":$raw")
+    }
+    if !paths.is_empty() { one.push("\"paths\":[${std.text.join(paths, ",")}]") }
+    if !photos.is_empty() { one.push("\"photos\":[${std.text.join(photos, ",")}]") }
+    "{${std.text.join(one, ",")}}"
+}
+
+priv fn value_of(args: Vec<str>, flag: str) -> Option<str> {
+    for i in 0..args.len() { if args[i] == flag && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }
+    .None
+}
+
+priv fn help() -> str {
+    let out = "Leporello: photo books and calendars\n\n  leporello               open the app\n  leporello serve         run the background service for agents\n  leporello mcp           MCP over stdin and stdout\n  leporello help          this text\n\nOperations. Arguments are --name value, or one JSON object:\n\n"
+    for t in leporello.ops.tools() {
+        out.push("  ${t.name}\n      ${t.about}\n")
+    }
+    out.push("\n  leporello NAME --help    the arguments of one operation\n  preview_page also takes  --out FILE.png\n\n")
+    out.push(leporello.agent.GUIDE)
+    out
+}
+
+priv fn token() -> str needs { std.sys.Random } fails { leporello.store.Refused } {
+    let b = std.sys.Random.bytes(24) catch { std.os.Errno { .. } => { fail leporello.store.Refused { why: "The system gave no random numbers for the service's token." } } }
+    std.enc.base64_str(b, .UrlNoPad)
+}
+
+const PORT: u16 = 47813
+
+priv fn cli(home: str, args: Vec<str>, year: i64) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { leporello.store.Refused, std.sys.IoError, leporello.font.BadFont, mcp.Error, mcp.stdio.Error } {
+    let cmd = args[0].clone()
+    if cmd == "help" || cmd == "--help" || cmd == "-h" { std.sys.Stdio.write_out(help())?; return 0 }
+    if cmd == "--version" || cmd == "version" { std.sys.Stdio.write_out("leporello ${leporello.agent.VERSION}\n")?; return 0 }
+    let fonts = leporello.font.Fonts.load()?
+    if cmd == "mcp" { leporello.agent.stdio(home, fonts, year)?; return 0 }
+    let name = cmd.replace("-", "_")
+    let rest: Vec<str> = []
+    for i in 1..args.len() { rest.push(args[i].clone()) }
+    if rest.contains("--help") {
+        for t in leporello.ops.tools() { if t.name == name { std.sys.Stdio.write_out("${t.about}\n\n${std.json.format_pretty(leporello.ops.schema(t)) ?? ""}\n")?; return 0 } }
+    }
+    let a = leporello.ops.run(home, name, flags(rest)?, fonts, year)?
+    if !a.png.is_empty() {
+        let out = value_of(rest, "--out") ?? { fail leporello.store.Refused { why: "Say where to save the picture with --out FILE.png." } }
+        std.sys.Fs.write_atomic(out, a.png)?
+        std.sys.Stdio.write_out("$out\n")?
+        return 0
+    }
+    std.sys.Stdio.write_out("${std.json.format_pretty(a.json) ?? a.json.clone()}\n")?
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let home = leporello.store.home()?
+            let args = std.os.args()
+            let today = leporello.dates.from_days((std.sys.Clock.wall().ns / 1_000_000_000 / 86400))
+            // From autumn on, people make next year's calendar.
+            let year = if today.m >= 7 { today.y + 1 } else { today.y }
+            if args.is_empty() { std.sys.Stdio.write_out(help())?; return 0 }
+            if args[0] == "serve" { return serve(home, year)? }
+            cli(home, args, year)?
+        } catch {
+            leporello.store.Refused { why } => { std.sys.Stdio.eprintln(why); 1 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${kind.message()}"); 1 }
+            leporello.font.BadFont { what } => { std.sys.Stdio.eprintln("The built-in fonts are damaged: $what"); 1 }
+            mcp.Error { message, .. } => { std.sys.Stdio.eprintln("MCP: $message"); 1 }
+            mcp.stdio.Error { message, .. } => { std.sys.Stdio.eprintln("MCP: $message"); 1 }
+            _ => { std.sys.Stdio.eprintln("The service can't start."); 1 }
+        }
+    }
+}
+
+priv fn serve(home: str, year: i64) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Stdio, std.sys.Process } fails { leporello.store.Refused, std.sys.IoError, leporello.font.BadFont, http.RouteConflict } {
+    let fonts = leporello.font.Fonts.load()?
+    std.sys.Fs.make_dir_all(home)?
+    let secret = token()?
+    let listener = http.listen(PORT) catch { std.sys.IoError { .. } => { fail leporello.store.Refused { why: "Port $PORT is taken. Leporello's service is probably running already." } } }
+    defer { std.sys.Net.close(move listener) ?? () }
+    let card = leporello.agent.Card { url: "http://127.0.0.1:$PORT", token: secret.clone(), pid: std.sys.Process.pid().to_u64() }
+    let path = leporello.agent.card(home)
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.json.encode(card))?
+    std.sys.Stdio.eprintln("Leporello's service: ${card.url}")
+    provide { leporello.agent.Desk(home.clone(), secret.clone(), move fonts, year) } {
+        http.serve_on(listener, http.ServeOptions {}, { _ => .Continue })?
+    }
+    0
+}

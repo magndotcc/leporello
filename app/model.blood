@@ -1,0 +1,106 @@
+/// A project: what is on every page, in millimetres from the trimmed page's top left corner.
+namespace leporello
+
+pub const FORMAT: u64 = 1
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Kind { Photo, Text, Shape, Month, Year }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Align { Left, Center, Right }
+
+/// One thing on a page. Fields that don't apply to its kind keep their defaults.
+@derive(std.Json)
+pub struct Item {
+    pub id: u64
+    pub kind: Kind
+    pub x: f64
+    pub y: f64
+    pub w: f64
+    pub h: f64
+    /// Degrees clockwise around the middle.
+    pub turn: f64 = 0.0
+    /// Photo: the id in `Project.photos`, or 0 for an empty frame.
+    pub photo: u64 = 0
+    /// Photo: 1 fills the frame exactly; larger zooms in.
+    pub zoom: f64 = 1.0
+    /// Photo: which part shows when it is cropped, 0 to 1 each way.
+    pub focus_x: f64 = 0.5
+    pub focus_y: f64 = 0.5
+    pub text: str = ""
+    pub font: str = "sans"
+    /// Text size in points.
+    pub size: f64 = 12.0
+    pub bold: bool = false
+    pub align: Align = .Left
+    /// Text or fill color, as #rrggbb.
+    pub color: str = "#1f1f1f"
+    /// Month and Year: which month or year is shown.
+    pub year: i64 = 0
+    pub month: i64 = 0
+}
+
+@derive(std.Json)
+pub struct Page {
+    pub id: u64
+    pub background: str = "#ffffff"
+    pub items: Vec<Item> = []
+}
+
+@derive(std.Json)
+pub struct Photo {
+    pub id: u64
+    pub path: str
+    /// Pixel size after the camera's rotation is applied.
+    pub w: u64
+    pub h: u64
+    /// EXIF orientation, 1 to 8.
+    pub orient: u64 = 1
+    /// Seconds since 1970 in the camera's own clock, or 0 when unknown.
+    pub taken: i64 = 0
+    pub sharp: f64 = 0.0
+    /// A 64-bit fingerprint that is close for pictures that look alike.
+    pub look: u64 = 0
+}
+
+@derive(std.Json)
+pub struct Project {
+    pub format: u64 = 1
+    pub title: str
+    pub product: str
+    pub lang: str = "en"
+    /// German state for public holidays, or empty for none.
+    pub state: str = ""
+    pub year: i64 = 0
+    pub month: i64 = 1
+    pub next_id: u64 = 1
+    /// Goes up with every change, so the app and agents notice each other's edits.
+    pub rev: u64 = 0
+    /// Books: the first page is the front cover and the last is the back cover.
+    pub pages: Vec<Page> = []
+    pub photos: Vec<Photo> = []
+}
+
+pub fn Project.take_id(mut p: Project) -> u64 {
+    let id = p.next_id
+    p.next_id = id + 1
+    id
+}
+
+pub fn Project.photo_index(p: Project, id: u64) -> Option<u64> {
+    for i in 0..p.photos.len() { if p.photos[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Project.page_index(p: Project, id: u64) -> Option<u64> {
+    for i in 0..p.pages.len() { if p.pages[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Page index and item index of the item with this id.
+pub fn Project.item_index(p: Project, id: u64) -> Option<(u64, u64)> {
+    for i in 0..p.pages.len() {
+        for k in 0..p.pages[i].items.len() { if p.pages[i].items[k].id == id { return .Some((i, k)) } }
+    }
+    .None
+}

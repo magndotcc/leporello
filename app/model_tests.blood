@@ -1,0 +1,21 @@
+namespace leporello
+
+test "a project survives being saved and opened" {
+    let p = Project { title: "Süd \"Tour\"", product: "book-a4-landscape" }
+    let id = p.take_id()
+    let page = Page { id }
+    page.items.push(Item { id: p.take_id(), kind: .Photo, x: 1.5, y: 2.0, w: 30.0, h: 20.0, align: .Center })
+    p.pages.push(move page)
+    let text = std.json.encode(p)
+    let q = std.json.decode<Project>(text)?
+    assert q.title == p.title
+    assert q.pages.len() == 1
+    assert q.pages[0].items[0].x == 1.5
+    assert q.pages[0].items[0].align == .Center
+    assert q.item_index(2).is_some()
+}
+
+test "older files without newer fields still open" {
+    let q = std.json.decode<Project>("{\"title\":\"t\",\"product\":\"p\"}")?
+    assert q.lang == "en" && q.pages.is_empty()
+}

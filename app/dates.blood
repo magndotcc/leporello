@@ -1,0 +1,141 @@
+/// Calendar arithmetic and German public holidays, worked out offline.
+namespace leporello.dates
+
+@derive(Copy, Eq)
+pub struct Date { pub y: i64, pub m: i64, pub d: i64 }
+
+/// The sixteen German states, by their two-letter codes.
+pub const STATES: [str; 16] = ["BW", "BY", "BE", "BB", "HB", "HH", "HE", "MV", "NI", "NW", "RP", "SL", "SN", "ST", "SH", "TH"]
+
+pub struct Holiday {
+    pub date: Date
+    pub de: str
+    pub en: str
+    /// Only observed in some towns of the state.
+    pub partly: bool = false
+}
+
+/// Days since 1970-01-01.
+pub fn to_days(t: Date) -> i64 {
+    let y = if t.m <= 2 { t.y - 1 } else { t.y }
+    let era = (if y >= 0 { y } else { y - 399 }) / 400
+    let yoe = y - era * 400
+    let mp = (t.m + 9) % 12
+    let doy = (153 * mp + 2) / 5 + t.d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+pub fn from_days(n: i64) -> Date {
+    let z = n + 719468
+    let era = (if z >= 0 { z } else { z - 146096 }) / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let d = doy - (153 * mp + 2) / 5 + 1
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    let y = yoe + era * 400
+    Date { y: if m <= 2 { y + 1 } else { y }, m, d }
+}
+
+pub fn plus(t: Date, days: i64) -> Date { from_days(to_days(t) + days) }
+
+/// Monday is 0, Sunday is 6.
+pub fn weekday(t: Date) -> i64 {
+    let r = (to_days(t) + 3) % 7
+    if r < 0 { r + 7 } else { r }
+}
+
+pub fn month_len(y: i64, m: i64) -> i64 {
+    let next = if m == 12 { Date { y: y + 1, m: 1, d: 1 } } else { Date { y, m: m + 1, d: 1 } }
+    to_days(next) - to_days(Date { y, m, d: 1 })
+}
+
+/// The month `offset` months after `y`-`m`, for calendars that start mid-year.
+pub fn month_after(y: i64, m: i64, offset: i64) -> (i64, i64) {
+    let n = y * 12 + (m - 1) + offset
+    (n / 12, n % 12 + 1)
+}
+
+/// Easter Sunday in the Gregorian calendar.
+pub fn easter(y: i64) -> Date {
+    let a = y % 19
+    let b = y / 100
+    let c = y % 100
+    let g = (8 * b + 13) / 25
+    let h = (19 * a + b - b / 4 - g + 15) % 30
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+    let k = (a + 11 * h + 22 * l) / 451
+    let n = h + l - 7 * k + 114
+    Date { y, m: n / 31, d: n % 31 + 1 }
+}
+
+priv fn one_of(state: str, codes: str) -> bool { state.len() == 2 && codes.contains(state) }
+
+/// Public holidays in `state`, in date order. An unknown state gets the nationwide ones.
+pub fn holidays(y: i64, state: str) -> Vec<Holiday> {
+    let out: Vec<Holiday> = []
+    let e = easter(y)
+    out.push(Holiday { date: Date { y, m: 1, d: 1 }, de: "Neujahr", en: "New Year's Day" })
+    if one_of(state, "BW BY ST") {
+        out.push(Holiday { date: Date { y, m: 1, d: 6 }, de: "Heilige Drei Könige", en: "Epiphany" })
+    }
+    if (state == "BE" && y >= 2019) || (state == "MV" && y >= 2023) {
+        out.push(Holiday { date: Date { y, m: 3, d: 8 }, de: "Internationaler Frauentag", en: "International Women's Day" })
+    }
+    out.push(Holiday { date: plus(e, -2), de: "Karfreitag", en: "Good Friday" })
+    if state == "BB" { out.push(Holiday { date: e, de: "Ostersonntag", en: "Easter Sunday" }) }
+    out.push(Holiday { date: plus(e, 1), de: "Ostermontag", en: "Easter Monday" })
+    out.push(Holiday { date: Date { y, m: 5, d: 1 }, de: "Tag der Arbeit", en: "Labour Day" })
+    if state == "BE" && (y == 2020 || y == 2025) {
+        out.push(Holiday { date: Date { y, m: 5, d: 8 }, de: "Tag der Befreiung", en: "Liberation Day" })
+    }
+    out.push(Holiday { date: plus(e, 39), de: "Christi Himmelfahrt", en: "Ascension Day" })
+    if state == "BB" { out.push(Holiday { date: plus(e, 49), de: "Pfingstsonntag", en: "Whit Sunday" }) }
+    out.push(Holiday { date: plus(e, 50), de: "Pfingstmontag", en: "Whit Monday" })
+    if one_of(state, "BW BY HE NW RP SL SN TH") {
+        out.push(Holiday { date: plus(e, 60), de: "Fronleichnam", en: "Corpus Christi", partly: one_of(state, "SN TH") })
+    }
+    if state == "BE" && y == 2028 {
+        out.push(Holiday { date: Date { y, m: 6, d: 17 }, de: "Jahrestag des Volksaufstandes", en: "Anniversary of the 1953 Uprising" })
+    }
+    if one_of(state, "SL BY") {
+        out.push(Holiday { date: Date { y, m: 8, d: 15 }, de: "Mariä Himmelfahrt", en: "Assumption Day", partly: state == "BY" })
+    }
+    if state == "TH" && y >= 2019 {
+        out.push(Holiday { date: Date { y, m: 9, d: 20 }, de: "Weltkindertag", en: "World Children's Day" })
+    }
+    out.push(Holiday { date: Date { y, m: 10, d: 3 }, de: "Tag der Deutschen Einheit", en: "German Unity Day" })
+    if y == 2017 || one_of(state, "BB MV SN ST TH") || (y >= 2018 && one_of(state, "HB HH NI SH")) {
+        out.push(Holiday { date: Date { y, m: 10, d: 31 }, de: "Reformationstag", en: "Reformation Day" })
+    }
+    if one_of(state, "BW BY NW RP SL") {
+        out.push(Holiday { date: Date { y, m: 11, d: 1 }, de: "Allerheiligen", en: "All Saints' Day" })
+    }
+    if state == "SN" {
+        // The Wednesday before 23 November.
+        let last = Date { y, m: 11, d: 22 }
+        let back = (weekday(last) + 5) % 7
+        out.push(Holiday { date: plus(last, 0 - back), de: "Buß- und Bettag", en: "Day of Repentance and Prayer" })
+    }
+    out.push(Holiday { date: Date { y, m: 12, d: 25 }, de: "1. Weihnachtstag", en: "Christmas Day" })
+    out.push(Holiday { date: Date { y, m: 12, d: 26 }, de: "2. Weihnachtstag", en: "Boxing Day" })
+    out.sort_by { a, b => to_days(a.date).cmp(to_days(b.date)) }
+    out
+}
+
+pub const MONTHS_EN: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+pub const MONTHS_DE: [str; 12] = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"]
+pub const DAYS_EN: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+pub const DAYS_DE: [str; 7] = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"]
+
+pub fn month_name(m: i64, lang: str) -> str {
+    let i = (m - 1).to_u64()
+    if lang == "de" { MONTHS_DE[i].clone() } else { MONTHS_EN[i].clone() }
+}
+
+pub fn day_name(i: i64, lang: str) -> str {
+    let k = i.to_u64()
+    if lang == "de" { DAYS_DE[k].clone() } else { DAYS_EN[k].clone() }
+}
