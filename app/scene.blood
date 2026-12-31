@@ -79,12 +79,13 @@ pub fn build(p: leporello.Project, index: u64, fonts: leporello.font.Fonts, w: f
     for it in page.items {
         let turn = Turn { deg: it.turn, cx: it.x + it.w / 2.0, cy: it.y + it.h / 2.0 }
         match it.kind {
-            .Shape => out.push(.Rect { x: it.x, y: it.y, w: it.w, h: it.h, fill: rgb(it.color), turn })
+            .Shape => { out.push(.Rect { x: it.x, y: it.y, w: it.w, h: it.h, fill: rgb(it.color), turn }); edge(it, turn, mut out) }
             .Photo => {
                 if p.photo_index(it.photo) is .Some(i) {
                     let ph = p.photos[i]
                     let c = crop(ph.w.to_f64(), ph.h.to_f64(), it.w, it.h, it.zoom, it.focus_x, it.focus_y)
                     out.push(.Photo { x: it.x, y: it.y, w: it.w, h: it.h, photo: ph.id, u0: c.0, v0: c.1, u1: c.2, v1: c.3, turn })
+                    edge(it, turn, mut out)
                 } else { out.push(.Empty { x: it.x, y: it.y, w: it.w, h: it.h, turn }) }
             }
             .Text => text(it, fonts, turn, mut out)
@@ -93,6 +94,17 @@ pub fn build(p: leporello.Project, index: u64, fonts: leporello.font.Fonts, w: f
         }
     }
     out
+}
+
+/// The border, inside the frame so it never changes the item's size.
+priv fn edge(it: leporello.Item, turn: Turn, mut out: Vec<Mark>) {
+    if it.border <= 0.0 { return }
+    let b = std.num.min(it.border, std.num.min(it.w, it.h) / 2.0)
+    let fill = rgb(it.border_color)
+    out.push(.Rect { x: it.x, y: it.y, w: it.w, h: b, fill, turn })
+    out.push(.Rect { x: it.x, y: it.y + it.h - b, w: it.w, h: b, fill, turn })
+    out.push(.Rect { x: it.x, y: it.y + b, w: b, h: it.h - 2.0 * b, fill, turn })
+    out.push(.Rect { x: it.x + it.w - b, y: it.y + b, w: b, h: it.h - 2.0 * b, fill, turn })
 }
 
 priv fn line(fonts: leporello.font.Fonts, font: u64, text: str, x: f64, w: f64, y: f64, size: f64, align: leporello.Align, ink: Rgb, turn: Turn, mut out: Vec<Mark>) {

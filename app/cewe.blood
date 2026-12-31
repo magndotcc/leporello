@@ -1,9 +1,260 @@
-/// Opens CEWE photo books.
+/// Opens CEWE photo books: `.mcf` with its folder of photos, or `.mcfx`, which is both in one SQLite file.
 namespace leporello.cewe
 
 pub struct Opened { pub project: leporello.Project, pub left_out: Vec<str> }
 
+/// One photo or text as CEWE stores it, in millimetres on the open double page.
+pub struct Area {
+    pub text: bool = false
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub w: f64 = 0.0
+    pub h: f64 = 0.0
+    pub turn: f64 = 0.0
+    pub z: f64 = 0.0
+    pub file: str = ""
+    pub cut_x: f64 = 0.0
+    pub cut_y: f64 = 0.0
+    /// Millimetres each photo pixel covers, or 0 when the photo just fills its frame.
+    pub scale: f64 = 0.0
+    pub html: str = ""
+}
+
+pub struct Side { pub number: i64 = 0, pub cover: bool = false, pub w: f64 = 0.0, pub h: f64 = 0.0, pub areas: Vec<Area> = [] }
+pub struct Album { pub folder: str = "", pub sides: Vec<Side> = [], pub decorations: u64 = 0 }
+
+priv fn no(why: str) -> leporello.store.Refused { leporello.store.Refused { why: why.clone() } }
+
+priv fn at(t: xml.Token, b: [u8], name: str) -> str { if t.attr(b, name) is .Some(a) { a.value(b) } else { "" } }
+priv fn mm(s: str) -> f64 { (std.num.parse_f64(s.trim().replace(",", ".")) ?? 0.0) / 10.0 }
+
+/// Reads the album's XML.
+pub fn read(d: [u8]) -> Album fails { leporello.store.Refused } {
+    let album = Album {}
+    let s = xml.Scanner.new()
+    s.push(d)
+    s.finish()
+    let root = false
+    let side = Side {}
+    let area = Area {}
+    let in_side = false
+    let in_area = false
+    let in_text = false
+    loop {
+        let step = s.next() catch { _ => { fail no("This CEWE file is damaged.") } }
+        let .Token { token: t } = step else { break }
+        let b = s.buffer()
+        if t.kind == .StartTag || t.kind == .EmptyTag {
+            let tag = std.text.from_utf8(std.slice.to_vec(t.local(b))) ?? ""
+            if !root {
+                if tag != "fotobook" { fail no("Only CEWE photo books can be opened, not its calendars or posters.") }
+                root = true
+                album.folder = at(t, b, "imagedir")
+            } else if tag == "page" {
+                in_side = true
+                side = Side { number: std.text.parse_i64(at(t, b, "pagenr")) ?? 0, cover: at(t, b, "type").lower().contains("cover") }
+            } else if tag == "bundlesize" {
+                side.w = mm(at(t, b, "width"))
+                side.h = mm(at(t, b, "height"))
+            } else if tag == "area" {
+                let kind = at(t, b, "areatype")
+                if kind == "imagearea" || kind == "textarea" {
+                    in_area = true
+                    area = Area { text: kind == "textarea", x: mm(at(t, b, "left")), y: mm(at(t, b, "top")), w: mm(at(t, b, "width")), h: mm(at(t, b, "height")), turn: mm(at(t, b, "rotation")) * 10.0, z: mm(at(t, b, "zposition")) }
+                } else { in_area = false; if kind != "spinetextarea" { album.decorations += 1 } }
+            } else if tag == "position" {
+                if in_area { area.x = mm(at(t, b, "left")); area.y = mm(at(t, b, "top")); area.w = mm(at(t, b, "width")); area.h = mm(at(t, b, "height")); area.turn = mm(at(t, b, "rotation")) * 10.0; area.z = mm(at(t, b, "zposition")) }
+            } else if tag == "image" {
+                if in_area { area.file = at(t, b, "filename") }
+            } else if tag == "cutout" {
+                if in_area { area.cut_x = mm(at(t, b, "left")); area.cut_y = mm(at(t, b, "top")); area.scale = mm(at(t, b, "scale")) }
+            } else if tag == "text" { in_text = t.kind == .StartTag }
+        } else if t.kind == .Cdata || t.kind == .Text {
+            if in_text { if in_area { area.html.push(if t.kind == .Cdata { std.text.from_utf8(std.slice.to_vec(t.content(b))) ?? "" } else { xml.decode(t.content(b)) }) } }
+        } else if t.kind == .EndTag {
+            if t.named(b, "text") { in_text = false }
+            if t.named(b, "area") {
+                if in_area && in_side && area.w > 0.0 && area.h > 0.0 { side.areas.push(area.clone()) }
+                in_area = false
+            }
+            if t.named(b, "page") { if in_side { album.sides.push(side.clone()) }; in_side = false }
+            if t.named(b, "fotobook") { break }
+        }
+    }
+    if album.sides.is_empty() { fail no("There are no pages in this CEWE file.") }
+    album
+}
+
+/// CEWE's formatted text as plain lines, with the first size, color, weight and alignment found.
+pub fn plain(html: str) -> leporello.Item {
+    let it = leporello.Item { id: 0, kind: .Text, x: 0.0, y: 0.0, w: 0.0, h: 0.0, font: "sans" }
+    let from = if (try html.find("<body")) is .Ok(n) { n } else { 0 }
+    let raw = ""
+    let i = from
+    let run = from
+    while i < html.len() {
+        if html.byte(i) != '<' { i += 1; continue }
+        raw.push(html[run..i])
+        let end = i
+        while end < html.len() && html.byte(end) != '>' { end += 1 }
+        let tag = html[i..end].lower()
+        if (tag.starts_with("</p") || tag.starts_with("<br") || tag.starts_with("</div")) { raw.push("\n") }
+        i = std.num.min(end + 1, html.len())
+        run = i
+    }
+    raw.push(html[run..])
+    it.text = xml.decode(std.bytes.of_str(raw.trim()))
+    let look = html[from..].lower()
+    let size = css(look, "font-size:")
+    if size.ends_with("pt") { it.size = std.num.parse_f64(size[..size.len() - 2].trim()) ?? 12.0 }
+    let ink = css(html[from..].clone(), "color:")
+    if ink.len() == 7 && ink.starts_with("#") { it.color = ink.lower() }
+    let weight = css(look, "font-weight:")
+    it.bold = weight == "bold" || (std.text.parse_i64(weight) ?? 0) >= 600
+    if look.contains("align=\"center\"") || look.contains("align:center") { it.align = .Center }
+    if look.contains("align=\"right\"") || look.contains("align:right") { it.align = .Right }
+    it
+}
+
+priv fn css(s: str, key: str) -> str {
+    let .Ok(n) = (try s.find(key)) else { return "" }
+    let start = n + key.len()
+    let end = start
+    while end < s.len() && s.byte(end) != ';' && s.byte(end) != '"' && s.byte(end) != '\'' { end += 1 }
+    s[start..end].trim().replace("'", "")
+}
+
+/// Turns CEWE's crop into ours.
+pub fn crop(mut it: leporello.Item, a: Area, pw: f64, ph: f64) {
+    if a.scale <= 0.0 || a.w <= 0.0 || a.h <= 0.0 { return }
+    let shown_w = a.w / a.scale
+    let shown_h = a.h / a.scale
+    let full = std.num.min(pw, ph * a.w / a.h)
+    it.zoom = std.num.clamp(full / shown_w, 1.0, 10.0)
+    let room_w = pw - full / it.zoom
+    let room_h = ph - full / it.zoom * a.h / a.w
+    it.focus_x = if room_w > 1.0 { std.num.clamp((0.0 - a.cut_x) / a.scale / room_w, 0.0, 1.0) } else { 0.5 }
+    it.focus_y = if room_h > 1.0 { std.num.clamp((0.0 - a.cut_y) / a.scale / room_h, 0.0, 1.0) } else { 0.5 }
+    let _ = shown_h
+}
+
+/// The book format closest to CEWE's page.
+pub fn closest(w: f64, h: f64) -> leporello.Product {
+    let all = leporello.products()
+    let best = all[0].clone()
+    let least: f64 = 1.0e9
+    for p in all {
+        if p.family != .Book || !p.hard { continue }
+        // The shape matters more than the size.
+        let off = std.f64.abs(p.w / p.h - w / h) * 400.0 + std.f64.abs(p.w - w)
+        if off < least { least = off; best = p.clone() }
+    }
+    best
+}
+
+priv fn bare(name: str) -> str { std.path.file_name(name.replace("safecontainer:/", "").replace("\\", "/")) ?? "" }
+
+/// Copies the photos out of an `.mcfx` and returns the album's XML.
+priv fn unpack(path: str, dir: str) -> Vec<u8> needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let found: Vec<u8> = []
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        let db = bsqlite.Database.open(path)?
+        defer db.close()
+        let names = db.query("SELECT rowid, Filename FROM Files")?
+        for i in 0..names.len() {
+            let id = if names.cell(i, 0) is .Some(v) { v.as_i64() ?? 0 } else { 0 }
+            let name = if names.cell(i, 1) is .Some(v) { bare(v.as_str() ?? "") } else { "" }
+            if name.is_empty() || name == "." || name == ".." { continue }
+            let is_album = name.lower().ends_with(".mcf")
+            if !is_album && !leporello.ops.is_photo(name) { continue }
+            let rows = db.query("SELECT Data FROM Files WHERE rowid = $id")?
+            if rows.cell(0, 0) is .Some(v) {
+                if v.as_blob() is .Some(d) { if is_album { found = std.slice.to_vec(d) } else { std.sys.Fs.write_atomic(std.path.join(dir, name), d)? } }
+            }
+        }
+    } catch {
+        std.sys.IoError { path: p, .. } => { fail no("Can't save the photos in $p.") }
+        _ => { fail no("This CEWE file can't be read.") }
+    }
+    if found.is_empty() { fail no("There is no album in this CEWE file.") }
+    found
+}
+
 pub fn open(path: str, home: str) -> Opened needs { std.sys.Fs } fails { leporello.store.Refused } {
-    let _ = home
-    fail leporello.store.Refused { why: "Can't open $path yet." }
+    let name = bare(path)
+    let title = if (try name.rfind(".")) is .Ok(n) { name[..n].clone() } else { name.clone() }
+    let whole = path.lower().ends_with(".mcfx")
+    if !whole && !path.lower().ends_with(".mcf") { fail no("CEWE photo books end in .mcf or .mcfx.") }
+    let dir = std.path.join(std.path.join(home, "imported"), leporello.store.name_for(title))
+    let n: u64 = 2
+    if whole { while std.sys.Fs.exists(dir) ?? false { dir = std.path.join(std.path.join(home, "imported"), "${leporello.store.name_for(title)}-$n"); n += 1 } }
+    let data = if whole { unpack(path, dir)? } else { std.sys.Fs.read(path) catch { std.sys.IoError { .. } => { fail no("Can't open $path.") } } }
+    let album = read(data.view_of())?
+    let beside = std.path.parent(path) ?? "."
+    let places: Vec<str> = if whole { [dir.clone()] } else { [std.path.join(beside, bare(album.folder)), std.path.join(beside, "${title}_mcf-Dateien"), beside.clone()] }
+    build(album, title, places)?
+}
+
+pub fn build(album: Album, title: str, places: Vec<str>) -> Opened needs { std.sys.Fs } fails { leporello.store.Refused } {
+    let left_out: Vec<str> = []
+    let w: f64 = 0.0
+    let h: f64 = 0.0
+    let last: i64 = 0
+    for s in album.sides { if !s.cover && s.w > 0.0 && s.h > 0.0 { w = s.w / 2.0; h = s.h }; if !s.cover && s.number > last { last = s.number } }
+    if w <= 0.0 || h <= 0.0 { fail no("This CEWE file doesn't say how large its pages are.") }
+    let made = closest(w, h)
+    let p = leporello.Project { title: title.clone(), product: made.id.clone(), lang: "de" }
+    let inner = made.fit_pages(last.to_u64())
+    for _ in 0..inner + 2 { leporello.layout.add_page(mut p) }
+    // Same picture, scaled to our page and centred when the shape differs a little.
+    let k = std.num.min(made.w / w, made.h / h)
+    let dx = (made.w - w * k) / 2.0
+    let dy = (made.h - h * k) / 2.0
+    let known: Vec<(str, u64)> = []
+    for s in album.sides {
+        let areas = s.areas.clone()
+        areas.sort_by_key({ a => (a.z * 1000.0).to_i64() })
+        // On the cover, the spine lies between the two halves.
+        let right = if s.cover { s.w - w } else { w }
+        for a in areas {
+            let targets: Vec<(u64, f64)> = []
+            let back: Option<u64> = if s.cover { .Some(inner + 1) } else if s.number % 2 == 0 && s.number > 0 { .Some(s.number.to_u64()) } else if s.number > 1 { .Some((s.number - 1).to_u64()) } else { .None }
+            let front: Option<u64> = if s.cover { .Some(0) } else if s.number % 2 == 0 { .Some(s.number.to_u64() + 1) } else { .Some(s.number.to_u64()) }
+            if back is .Some(i) { if a.x < w - 3.0 { targets.push((i, 0.0)) } }
+            if front is .Some(i) { if a.x + a.w > right + 3.0 { targets.push((i, right)) } }
+            for t in targets {
+                if t.0 >= p.pages.len() { continue }
+                let it = if a.text { plain(a.html) } else { leporello.Item { id: 0, kind: .Photo, x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+                if a.text && it.text.is_empty() { continue }
+                it.x = (a.x - t.1) * k + dx
+                it.y = a.y * k + dy
+                it.w = a.w * k
+                it.h = a.h * k
+                it.turn = a.turn
+                it.size = std.num.clamp(it.size * k, 4.0, 200.0)
+                if !a.text && !a.file.is_empty() {
+                    let name = bare(a.file)
+                    let id: u64 = 0
+                    for e in known { if e.0 == name { id = e.1 } }
+                    if id == 0 {
+                        for d in places {
+                            let file = std.path.join(d, name)
+                            if id != 0 || !(std.sys.Fs.exists(file) ?? false) { continue }
+                            let next = p.take_id()
+                            if (try leporello.photo.inspect(file, next)) is .Ok(ph) { p.photos.push(ph.clone()); id = next; known.push((name.clone(), next)) }
+                        }
+                        if id == 0 { let line = "photo not found: $name"; if !left_out.contains(line) { left_out.push(line) } }
+                    }
+                    it.photo = id
+                    if p.photo_index(id) is .Some(i) { crop(mut it, a, p.photos[i].w.to_f64(), p.photos[i].h.to_f64()) }
+                }
+                it.id = p.take_id()
+                p.pages[t.0].items.push(it.clone())
+            }
+        }
+    }
+    if album.decorations > 0 { left_out.push("${album.decorations} CEWE decorations") }
+    left_out.push("CEWE backgrounds and photo frames")
+    Opened { project: move p, left_out }
 }

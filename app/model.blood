@@ -35,6 +35,9 @@ pub struct Item {
     pub align: Align = .Left
     /// Text or fill color, as #rrggbb.
     pub color: str = "#1f1f1f"
+    /// Photo and Shape: a line around the edge, in millimetres. 0 is none.
+    pub border: f64 = 0.0
+    pub border_color: str = "#ffffff"
     /// Month and Year: which month or year is shown.
     pub year: i64 = 0
     pub month: i64 = 0

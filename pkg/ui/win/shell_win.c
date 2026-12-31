@@ -1228,15 +1228,18 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             s->mouse_tracked = false;
             return 0;
 
-        // Primary button only until the host event wire carries button identity (matches macOS/X11/Wayland).
-        case WM_LBUTTONDOWN: {
+        // Each button in the bits BUTTON_SHIFT names in window/core.blood.
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN: {
+            uint32_t which = msg == WM_RBUTTONDOWN ? 1u : msg == WM_MBUTTONDOWN ? 2u : 0u;
             SetCapture(hwnd);
             float es = effective_scale(s);
             double x_pt = (double)win_lparam_x(lp) / (double)es;
             double y_pt = (double)win_lparam_y(lp) / (double)es;
             (void)push_event_shell(s, (HostEvent){
                 .kind = EV_DOWN,
-                .mods = win_current_mods(),
+                .mods = win_current_mods() | (which << 16),
                 .a = clamp_fp16(x_pt),
                 .b = clamp_fp16(y_pt),
                 .t_ns = mono_ns(),
@@ -1244,14 +1247,17 @@ static LRESULT CALLBACK blood_win_wndproc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
             return 0;
         }
 
-        case WM_LBUTTONUP: {
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP:
+        case WM_MBUTTONUP: {
+            uint32_t which = msg == WM_RBUTTONUP ? 1u : msg == WM_MBUTTONUP ? 2u : 0u;
             if (GetCapture() == hwnd) ReleaseCapture();
             float es = effective_scale(s);
             double x_pt = (double)win_lparam_x(lp) / (double)es;
             double y_pt = (double)win_lparam_y(lp) / (double)es;
             (void)push_event_shell(s, (HostEvent){
                 .kind = EV_UP,
-                .mods = win_current_mods(),
+                .mods = win_current_mods() | (which << 16),
                 .a = clamp_fp16(x_pt),
                 .b = clamp_fp16(y_pt),
                 .t_ns = mono_ns(),

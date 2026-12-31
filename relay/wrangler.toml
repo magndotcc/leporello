@@ -1,0 +1,10 @@
+name = "leporello-relay"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+
+[[r2_buckets]]
+binding = "FILES"
+bucket_name = "leporello-relay"
+
+[triggers]
+crons = ["17 3 * * *"]

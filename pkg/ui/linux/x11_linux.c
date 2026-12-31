@@ -969,6 +969,12 @@ static xkb_keysym_t x11_lookup_core_keysym(const LinuxShell *s, xcb_keycode_t de
                                 xkb_keysym_to_lower, xkb_keysym_to_upper, override_out);
 }
 
+// The modifier keys an X11 pointer event carries. Mod1 and Mod4 are Alt and Super on every common layout.
+static uint32_t x11_ptr_mods(uint16_t state) {
+    return ((state & XCB_MOD_MASK_CONTROL) ? MOD_PRIMARY : 0u) | ((state & XCB_MOD_MASK_SHIFT) ? MOD_SHIFT : 0u)
+         | ((state & XCB_MOD_MASK_1) ? MOD_ALT : 0u) | ((state & XCB_MOD_MASK_4) ? MOD_SUPER : 0u);
+}
+
 UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
     int screen_num = 0;
     s->xcb = xcb_connect(NULL, &screen_num);
@@ -1132,15 +1138,20 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
         } else if (type == XCB_MOTION_NOTIFY) {
             if (!s->ignores_mouse) {
                 const xcb_motion_notify_event_t *mn = (const xcb_motion_notify_event_t *)ev;
-                push_point(s, EV_MOVE, mn->event_x / effective_scale(s), mn->event_y / effective_scale(s));
+                push_point(s, EV_MOVE, x11_ptr_mods(mn->state), mn->event_x / effective_scale(s), mn->event_y / effective_scale(s));
             }
         } else if (type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) {
             if (!s->ignores_mouse) {
                 const xcb_button_press_event_t *bp = (const xcb_button_press_event_t *)ev;
-                if (bp->detail == 1) {
-                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
-                } else if (type == XCB_BUTTON_PRESS && (bp->detail == 4 || bp->detail == 5)) {
-                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .b = (bp->detail == 4 ? 24 : -24) * 16, .t_ns = mono_ns() });
+                uint32_t held = x11_ptr_mods(bp->state);
+                if (bp->detail >= 1 && bp->detail <= 3) {
+                    // X11 numbers left, middle, right; BUTTON_SHIFT in window/core.blood left, right, middle.
+                    uint32_t which = bp->detail == 1 ? 0u : bp->detail == 3 ? 1u : 2u;
+                    push_point(s, type == XCB_BUTTON_PRESS ? EV_DOWN : EV_UP, (which << 16) | held, bp->event_x / effective_scale(s), bp->event_y / effective_scale(s));
+                } else if (type == XCB_BUTTON_PRESS && bp->detail >= 4 && bp->detail <= 7) {
+                    int32_t by = (bp->detail == 4 || bp->detail == 6 ? 24 : -24) * 16;
+                    bool across = bp->detail >= 6;
+                    ui_linux_push(s, (HostEvent){ .kind = EV_SCROLL, .mods = held, .a = across ? by : 0, .b = across ? 0 : by, .t_ns = mono_ns() });
                 }
             }
         } else if (type == XCB_SELECTION_CLEAR) {

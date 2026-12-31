@@ -1,0 +1,45 @@
+namespace leporello.gelato
+
+priv fn value(s: str) -> std.json.Value { std.json.Value.parse(s) ?? std.json.Value.Null }
+
+test "keys can't break out of curl's settings" {
+    assert quoted("a\"b\\c\nurl = x") == "\"a\\\"b\\\\c url = x\""
+    let c = config(Call { method: "POST", url: "https://x", headers: ["X-API-KEY: k"], body: "{\"a\":1}" })
+    assert c.contains("header = \"X-API-KEY: k\"") && c.contains("data-raw = \"{\\\"a\\\":1}\"")
+}
+
+test "Gelato's own example cover becomes our cover sheet" {
+    let v = value(r#"{"wraparoundInsideSize":{"width":468.0,"height":"325.0","left":0,"top":0,"thickness":17},"contentBackSize":{"width":203.0,"height":285.0,"left":20,"top":20},"spineSize":{"width":6,"height":285.0,"left":231.0,"top":20},"contentFrontSize":{"width":203.0,"height":285.0,"left":245.0,"top":20}}"#)
+    let p = leporello.product("book-portrait") ?? leporello.products()[0].clone()
+    let c = cover(v, p)?
+    assert c.w == 468.0 && c.h == 325.0 && c.back_x == 20.0 && c.front_x == 238.0 && c.top == 22.5 && c.spine_x == 231.0 && c.spine_w == 6.0
+    assert (try cover(value("{}"), p)).is_err()
+}
+
+test "prices are read, and a missing price is never shown as free" {
+    let r = read_quote(value(r#"{"quotes":[{"products":[{"price":21.5,"currency":"EUR"}],"shipmentMethods":[{"name":"Fast","shipmentMethodUid":"f","price":9.9,"currency":"EUR","minDeliveryDays":2,"maxDeliveryDays":3},{"name":"Out","shipmentMethodUid":"o","price":null,"currency":"EUR"},{"name":"Slow","shipmentMethodUid":"s","price":4.5,"currency":"EUR","minDeliveryDays":5,"maxDeliveryDays":7}]}]}"#))?
+    assert r.price == 21.5 && r.shipping.len() == 2 && r.shipping[0].uid == "s"
+    assert (try read_quote(value(r#"{"quotes":[]}"#))).is_err()
+    assert (try read_quote(value(r#"{"quotes":[{"products":[{"price":null}],"shipmentMethods":[]}]}"#))).is_err()
+}
+
+test "what is sent is a draft with the documented fields" {
+    let p = leporello.product("book-square-20") ?? leporello.products()[0].clone()
+    let j = Job { project: "trip", uid: "u", copies: 2, url: "https://x/a.pdf", shipping: "s", to: Address { firstName: "A\"b", lastName: "C", addressLine1: "D 1", postCode: "1", city: "E", email: "f@g.de" } }
+    let v = value(order_body(p, 32, j, "9"))
+    assert text(v, "orderType") == "draft" && text(v, "orderReferenceId") == "trip-9" && text(v, "shipmentMethodUid") == "s"
+    let item = value(order_body(p, 32, j, "9")).get("items")?.at(0)?
+    // 30 pages inside plus both sides of both covers.
+    assert num(item, "pageCount") == 34.0 && num(item, "quantity") == 2.0
+    let to = v.get("shippingAddress")?
+    assert text(to, "firstName") == "A\"b" && to.get_view("phone").is_none()
+}
+
+test "addresses are checked before Gelato sees them" {
+    let a = Address { firstName: "Ü", lastName: "B", addressLine1: "C 1", postCode: "12345", city: "D", email: "e@f.de" }
+    assert address_problem(a, false).is_empty()
+    a.addressLine1 = "0123456789012345678901234567890123456"
+    assert address_problem(a, false).contains("35")
+    a.addressLine1 = ""
+    assert address_problem(a, true).contains("Straße")
+}

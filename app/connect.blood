@@ -1,0 +1,106 @@
+/// Tells the agents on this computer about Leporello, after the user agreed once.
+namespace leporello.connect
+
+/// An agent's own command that registers an MCP server, and the folder that shows the agent is installed.
+pub struct Step { pub agent: str, pub seen: str, pub program: str = "", pub args: Vec<str> = [] }
+
+pub fn skill() -> str {
+    "---\nname: leporello\ndescription: Make and edit photo books, wall, desk and year calendars, cards and posters in the Leporello app. Use when the user wants a photo book, a calendar from photos, or changes to one.\n---\n\nRun `leporello help` for every operation. Each takes --name value arguments or one JSON object and prints JSON.\nThe same operations are available over MCP as the server `leporello`.\n\n${leporello.agent.GUIDE}"
+}
+
+pub fn steps(user: str, me: str) -> Vec<Step> {
+    [
+        Step { agent: "Claude Code", seen: std.path.join(user, ".claude"), program: "claude", args: ["mcp", "add", "--scope", "user", "leporello", "--", me.clone(), "mcp"] },
+        Step { agent: "Codex", seen: std.path.join(user, ".codex"), program: "codex", args: ["mcp", "add", "leporello", "--", me.clone(), "mcp"] },
+        Step { agent: "Gemini CLI", seen: std.path.join(user, ".gemini/settings.json"), program: "gemini", args: ["mcp", "add", "--scope", "user", "leporello", me.clone(), "mcp"] },
+        Step { agent: "Cursor", seen: std.path.join(user, ".cursor") },
+        Step { agent: "OpenCode", seen: std.path.join(user, ".config/opencode") },
+    ]
+}
+
+pub fn found(user: str) -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    for s in steps(user, "") { if std.sys.Fs.exists(s.seen) ?? false { out.push(s.agent.clone()) } }
+    out
+}
+
+/// Cursor's file with our server added. Everything already in it stays. None when the file isn't plain JSON.
+pub fn cursor(old: str, me: str) -> Option<str> {
+    let ours = std.json.Value.parse("{\"command\":${std.json.encode(me)},\"args\":[\"mcp\"]}") ?? std.json.Value.Null
+    let root = std.json.Value.parse(if old.trim().is_empty() { "{}" } else { old }) ?? std.json.Value.Null
+    if !root.is_object() { return .None }
+    let servers = root.get("mcpServers") ?? std.json.Value.parse("{}") ?? std.json.Value.Null
+    if !servers.is_object() { return .None }
+    .Some(std.json.format_pretty(with(root, "mcpServers", with(servers, "leporello", ours)).encode()) ?? "")
+}
+
+priv fn with(v: std.json.Value, key: str, value: std.json.Value) -> std.json.Value {
+    let out = std.json.object()
+    let done = false
+    if v is .Object { keys, .. } {
+        for i in 0..keys.len() {
+            let k = keys[i].clone()
+            if k == key { out.push(k, value); done = true } else if v.get_view(k) is .Some(x) { out.push(k, x) }
+        }
+    }
+    if !done { out.push(key, value) }
+    out.finish()
+}
+
+priv fn put(path: str, text: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?; std.sys.Fs.write_atomic(path, std.bytes.of_str(text))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv fn runs(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.stdout = .Null
+    cmd.stderr = .Null
+    std.sys.timeout(mut cmd, 20_000_000_000)
+    let out = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => { return false } }
+    out.status is .Code { code: 0 }
+}
+
+/// Adds the skill and the MCP server for every agent that is installed. Returns the ones that know Leporello now.
+pub fn agents(user: str, me: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } {
+    let out: Vec<str> = []
+    // Codex, OpenCode and others read this shared folder; Claude Code reads its own.
+    let shared = put(std.path.join(user, ".agents/skills/leporello/SKILL.md"), skill())
+    for s in steps(user, me) {
+        if !(std.sys.Fs.exists(s.seen) ?? false) { continue }
+        let ok = if s.agent == "Cursor" {
+            let path = std.path.join(s.seen, "mcp.json")
+            let old = std.sys.Fs.read_text(path) ?? ""
+            if cursor(old, me) is .Some(text) { put(path, text) } else { false }
+        } else if s.program.is_empty() { shared } else { runs(s.program, s.args) }
+        let skilled = if s.agent == "Claude Code" { put(std.path.join(user, ".claude/skills/leporello/SKILL.md"), skill()) } else { shared }
+        if ok || skilled { out.push(s.agent.clone()) }
+    }
+    out
+}
+
+pub fn unit(me: str) -> str {
+    "[Unit]\nDescription=Leporello, photo books and calendars for agents\n\n[Service]\nExecStart=\"${me.replace("%", "%%").replace("\"", "\\\"")}\" serve\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy=default.target\n"
+}
+
+pub fn plist(me: str) -> str {
+    let b = std.bytes.Bytes.new()
+    xml.escape_text(mut b, me)
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n<key>Label</key><string>app.leporello.service</string>\n<key>ProgramArguments</key><array><string>${b.to_str() ?? ""}</string><string>serve</string></array>\n<key>RunAtLoad</key><true/>\n<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n</dict></plist>\n"
+}
+
+/// Starts the background service now and at every login.
+pub fn service(user: str, me: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    match std.os.target() {
+        .MacOs => {
+            let path = std.path.join(user, "Library/LaunchAgents/app.leporello.service.plist")
+            put(path, plist(me)) && runs("launchctl", ["load", "-w", path])
+        }
+        .Windows => {
+            runs("reg", ["add", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run", "/v", "Leporello", "/t", "REG_SZ", "/d", "\"$me\" serve", "/f"])
+        }
+        _ => {
+            put(std.path.join(user, ".config/systemd/user/leporello.service"), unit(me)) && runs("systemctl", ["--user", "daemon-reload"]) && runs("systemctl", ["--user", "enable", "--now", "leporello.service"])
+        }
+    }
+}

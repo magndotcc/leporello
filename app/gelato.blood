@@ -1,0 +1,295 @@
+/// Prices and orders at Gelato. Only the window uses this; there is deliberately no operation for agents.
+namespace leporello.gelato
+
+const PRODUCTS: str = "https://product.gelatoapis.com/v3"
+const ORDERS: str = "https://order.gelatoapis.com/v4"
+
+@derive(std.Json)
+pub struct Address {
+    pub firstName: str = ""
+    pub lastName: str = ""
+    pub addressLine1: str = ""
+    pub addressLine2: str = ""
+    pub postCode: str = ""
+    pub city: str = ""
+    pub state: str = ""
+    pub country: str = "DE"
+    pub email: str = ""
+    pub phone: str = ""
+}
+
+@derive(std.Json)
+pub struct Choice { pub uid: str = "", pub label: str = "" }
+
+@derive(std.Json)
+pub struct Shipping { pub uid: str = "", pub name: str = "", pub price: f64 = 0.0, pub currency: str = "", pub from: i64 = 0, pub to: i64 = 0 }
+
+/// What the background process is asked to do.
+@derive(std.Json)
+pub struct Job {
+    pub step: str = ""
+    pub project: str = ""
+    pub uid: str = ""
+    pub copies: u64 = 1
+    pub to: Address = Address {}
+    pub url: str = ""
+    pub shipping: str = ""
+}
+
+/// What it found.
+@derive(std.Json)
+pub struct Report {
+    pub step: str = ""
+    pub why: str = ""
+    pub choices: Vec<Choice> = []
+    pub url: str = ""
+    pub price: f64 = 0.0
+    pub currency: str = ""
+    pub shipping: Vec<Shipping> = []
+    pub order: str = ""
+}
+
+priv fn no(why: str) -> leporello.store.Refused { leporello.store.Refused { why: why.clone() } }
+
+// ---- HTTP through the system's curl. Its settings go in on stdin, so no key ever shows up in the process list.
+
+/// A quoted value for a curl config file. Line breaks can't get in.
+pub fn quoted(s: str) -> str { "\"${s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")}\"" }
+
+pub struct Call { pub method: str, pub url: str, pub headers: Vec<str> = [], pub body: str = "", pub file: str = "" }
+
+pub fn config(c: Call) -> str {
+    let out = "silent\nshow-error\nmax-time = 120\nconnect-timeout = 15\nproto = \"=https,http\"\nrequest = ${quoted(c.method)}\nurl = ${quoted(c.url)}\nwrite-out = \"\\n%{http_code}\"\n"
+    for h in c.headers { out.push("header = ${quoted(h)}\n") }
+    if !c.body.is_empty() { out.push("data-raw = ${quoted(c.body)}\n") }
+    if !c.file.is_empty() { out.push("data-binary = ${quoted("@${c.file}")}\n") }
+    out
+}
+
+pub struct Reply { pub code: i64, pub body: str }
+
+pub fn call(c: Call) -> Reply needs { std.sys.Process } fails { leporello.store.Refused } {
+    // Orders carry an address and a key, so plain http is only for a relay on this computer.
+    if !c.url.starts_with("https://") && !c.url.starts_with("http://127.0.0.1:") { fail no("The address ${c.url} has to start with https://.") }
+    let cmd = std.sys.command("curl")
+    cmd.args = ["--disable", "--config", "-"]
+    cmd.stdout = .Capture
+    cmd.stderr = .Capture
+    let out = try {
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        let sent = try child.write_all(std.bytes.of_str(config(c)))
+        child.close_stdin()
+        let done = child.close()?
+        if sent is .Err(_) { fail std.sys.IoError { kind: .BrokenPipe, path: "curl" } }
+        done
+    } catch { std.sys.IoError { .. } => { fail no("Leporello needs the program curl to reach the internet.") } }
+    let text = out.stdout.trim().clone()
+    let cut = if (try text.rfind("\n")) is .Ok(n) { n } else { 0 }
+    let code = std.text.parse_i64(text[cut..].trim()) ?? 0
+    if code == 0 { fail no("No connection: ${out.stderr.trim()}") }
+    Reply { code, body: text[..cut].clone() }
+}
+
+priv fn json(r: Reply, who: str) -> std.json.Value fails { leporello.store.Refused } {
+    let v = std.json.Value.parse(r.body) ?? std.json.Value.Null
+    if r.code == 401 || r.code == 403 { fail no("$who refused the key. Check it in the settings.") }
+    if r.code < 200 || r.code > 299 {
+        let why = text(v, "message")
+        fail no(if why.is_empty() { "$who answered with error ${r.code}." } else { "$who: $why" })
+    }
+    v
+}
+
+pub fn text(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+/// Gelato writes some numbers as text.
+pub fn num(v: std.json.Value, key: str) -> f64 {
+    let .Some(x) = v.get_view(key) else { return 0.0 }
+    if x.as_f64() is .Some(n) { return n }
+    if x.as_str() is .Some(s) { return std.num.parse_f64(s) ?? 0.0 }
+    0.0
+}
+priv fn part(v: std.json.Value, key: str) -> std.json.Value { v.get(key) ?? std.json.Value.Null }
+
+priv fn headers(key: str) -> Vec<str> { ["X-API-KEY: $key", "Content-Type: application/json"] }
+priv fn get(url: str, key: str) -> std.json.Value needs { std.sys.Process } fails { leporello.store.Refused } { json(call(Call { method: "GET", url: url.clone(), headers: headers(key) })?, "Gelato")? }
+priv fn post(url: str, key: str, body: str) -> std.json.Value needs { std.sys.Process } fails { leporello.store.Refused } { json(call(Call { method: "POST", url: url.clone(), headers: headers(key), body: body.clone() })?, "Gelato")? }
+
+// ---- Finding the product
+
+/// Words a Gelato catalog's name must have to hold this kind of product.
+priv fn catalog_words(p: leporello.Product) -> Vec<str> {
+    match p.family {
+        .Book => if p.hard { ["photobooks-hardcover"] } else { ["photobooks-softcover"] }
+        .WallCalendar => ["wall-calendar"]
+        .DeskCalendar => ["desk-calendar"]
+        .Card => ["folded-card", "cards"]
+        .Postcard => ["postcard", "cards"]
+        _ => ["poster"]
+    }
+}
+
+/// Whether a found product has our size. Gelato's formats in inches differ by a millimetre or two.
+pub fn same_size(v: std.json.Value, p: leporello.Product) -> bool {
+    let d = part(v, "dimensions")
+    let w = num(part(d, "Width"), "value")
+    let h = num(part(d, "Height"), "value")
+    std.f64.abs(w - p.w) <= 3.0 && std.f64.abs(h - p.h) <= 3.0
+}
+
+/// "170 gsm 65lb coated silk · matt lamination", from what Gelato says about a product.
+pub fn label(v: std.json.Value) -> str {
+    let a = part(v, "attributes")
+    let bits: Vec<str> = []
+    for k in ["PaperType", "CoatingType", "ProtectionType", "Orientation"] {
+        let t = text(a, k)
+        if !t.is_empty() && t != "none" { bits.push(t.replace("-", " ")) }
+    }
+    if bits.is_empty() { text(v, "productUid") } else { std.text.join(bits, " · ") }
+}
+
+priv fn find(p: leporello.Product, key: str) -> Vec<Choice> needs { std.sys.Process } fails { leporello.store.Refused } {
+    if !p.gelato.is_empty() { return [Choice { uid: p.gelato.clone(), label: "170 g coated silk, matt cover" }] }
+    let all = get("$PRODUCTS/catalogs", key)?
+    let rows = if all.is_array() { all.clone() } else { part(all, "data") }
+    let out: Vec<Choice> = []
+    for word in catalog_words(p) {
+        for i in 0..rows.len() {
+            let uid = if rows.at_view(i) is .Some(r) { text(r, "catalogUid") } else { "" }
+            if !uid.contains(word) { continue }
+            let offset: u64 = 0
+            // At most 500 products a catalog, so a huge one can't run on for minutes.
+            while offset < 500 {
+                let found = post("$PRODUCTS/catalogs/$uid/products:search", key, "{\"limit\":100,\"offset\":$offset}")?
+                let list = part(found, "products")
+                for n in 0..list.len() {
+                    if list.at_view(n) is .Some(v) {
+                        let state = text(part(v, "attributes"), "ProductStatus")
+                        if same_size(v, p) && (state.is_empty() || state == "activated") && out.len() < 40 { out.push(Choice { uid: text(v, "productUid"), label: label(v) }) }
+                    }
+                }
+                if list.len() < 100 { break }
+                offset += 100
+            }
+        }
+        if !out.is_empty() { break }
+    }
+    if out.is_empty() { fail no("Gelato has no product in this size right now. You can still save the PDF and print it elsewhere.") }
+    out
+}
+
+/// Gelato's cover measurements as our own cover sheet.
+pub fn cover(v: std.json.Value, p: leporello.Product) -> leporello.export.Cover fails { leporello.store.Refused } {
+    let back = part(v, "contentBackSize")
+    let front = part(v, "contentFrontSize")
+    let spine = part(v, "spineSize")
+    let whole = part(v, "wraparoundInsideSize")
+    let left = num(back, "left")
+    let edge = num(front, "left") + num(front, "width")
+    let w = if whole.is_object() { num(whole, "width") } else { edge + left }
+    let h = if whole.is_object() { num(whole, "height") } else { num(back, "height") + 2.0 * num(back, "top") }
+    let c = leporello.export.Cover { w, h, back_x: left, front_x: edge - p.w, top: (h - p.h) / 2.0, spine_x: num(spine, "left"), spine_w: num(spine, "width"), wrap: std.num.max((h - p.h) / 2.0, left) }
+    if c.w < 2.0 * p.w || c.h < p.h || c.spine_w <= 0.0 || c.front_x < c.spine_x { fail no("Gelato's cover measurements don't fit this book. Please save the PDF and order on Gelato's website.") }
+    c
+}
+
+/// Gelato counts both sides of both covers.
+pub fn page_count(p: leporello.Product, pages: u64) -> u64 {
+    match p.family { .Book => pages - 2 + 4, .WallCalendar => pages, .DeskCalendar => pages, .Card => 4, _ => 0 }
+}
+
+priv fn count_field(p: leporello.Product, pages: u64) -> str { let n = page_count(p, pages); if n == 0 { "" } else { "\"pageCount\":$n," } }
+
+/// Address checks Gelato would otherwise answer with an error code.
+pub fn address_problem(from: Address, de: bool) -> str {
+    let a = from.clone()
+    let need = [(a.firstName, "first name", "Vorname", 25u64), (a.lastName, "last name", "Nachname", 25u64), (a.addressLine1, "street", "Straße", 35u64), (a.postCode, "postcode", "PLZ", 15u64), (a.city, "town", "Ort", 30u64), (from.email.clone(), "email", "E-Mail", 200u64)]
+    for n in need {
+        if n.0.trim().is_empty() { return if de { "Bitte ausfüllen: ${n.2}" } else { "Please fill in: ${n.1}" } }
+        if std.text.char_count(n.0) > n.3 { return if de { "Zu lang für Gelato: ${n.2} (höchstens ${n.3} Zeichen)" } else { "Too long for Gelato: ${n.1} (at most ${n.3} characters)" } }
+    }
+    if a.country.len() != 2 { return if de { "Das Land als zwei Buchstaben, zum Beispiel DE" } else { "The country as two letters, for example DE" } }
+    if !a.email.contains("@") { return if de { "Die E-Mail-Adresse stimmt nicht" } else { "The email address isn't right" } }
+    ""
+}
+
+pub fn quote_body(p: leporello.Product, pages: u64, j: Job, url: str) -> str {
+    "{\"orderReferenceId\":${std.json.encode(j.project)},\"customerReferenceId\":\"leporello\",\"currency\":\"EUR\",\"allowMultipleQuotes\":false,\"recipient\":${address(j.to)},\"products\":[{\"itemReferenceId\":\"1\",\"productUid\":${std.json.encode(j.uid)},${count_field(p, pages)}\"quantity\":${j.copies},\"files\":[{\"type\":\"default\",\"url\":${std.json.encode(url)}}]}]}"
+}
+
+pub fn order_body(p: leporello.Product, pages: u64, j: Job, stamp: str) -> str {
+    "{\"orderType\":\"draft\",\"orderReferenceId\":${std.json.encode("${j.project}-$stamp")},\"customerReferenceId\":\"leporello\",\"currency\":\"EUR\",\"items\":[{\"itemReferenceId\":\"1\",\"productUid\":${std.json.encode(j.uid)},${count_field(p, pages)}\"quantity\":${j.copies},\"files\":[{\"type\":\"default\",\"url\":${std.json.encode(j.url)}}]}],\"shipmentMethodUid\":${std.json.encode(j.shipping)},\"shippingAddress\":${address(j.to)}}"
+}
+
+/// Only the fields that are filled in.
+priv fn address(from: Address) -> str {
+    let a = from.clone()
+    let bits: Vec<str> = []
+    for f in [("firstName", a.firstName), ("lastName", a.lastName), ("addressLine1", a.addressLine1), ("addressLine2", a.addressLine2), ("postCode", a.postCode), ("city", a.city), ("state", a.state), ("country", a.country), ("email", a.email), ("phone", a.phone)] {
+        if !f.1.trim().is_empty() { bits.push("\"${f.0}\":${std.json.encode(f.1.trim())}") }
+    }
+    "{${std.text.join(bits, ",")}}"
+}
+
+pub fn read_quote(v: std.json.Value) -> Report fails { leporello.store.Refused } {
+    let r = Report { step: "price" }
+    let quotes = part(v, "quotes")
+    if quotes.len() != 1 { fail no("Gelato can't deliver this to that address in one parcel.") }
+    let .Some(q) = quotes.at_view(0) else { fail no("Gelato gave no price.") }
+    let items = part(q, "products")
+    for i in 0..items.len() { if items.at_view(i) is .Some(x) { r.price += num(x, "price"); r.currency = text(x, "currency") } }
+    let ways = part(q, "shipmentMethods")
+    for i in 0..ways.len() {
+        let .Some(x) = ways.at_view(i) else { continue }
+        // No price means Gelato can't send it that way now.
+        if part(x, "price").is_null() { continue }
+        r.shipping.push(Shipping { uid: text(x, "shipmentMethodUid"), name: text(x, "name"), price: num(x, "price"), currency: text(x, "currency"), from: num(x, "minDeliveryDays").to_i64(), to: num(x, "maxDeliveryDays").to_i64() })
+    }
+    if r.price <= 0.0 || r.shipping.is_empty() { fail no("Gelato gave no price for this.") }
+    r.shipping.sort_by_key({ s => (s.price * 100.0).to_i64() })
+    r
+}
+
+priv fn upload(path: str, set: leporello.desk.Settings) -> str needs { std.sys.Process } fails { leporello.store.Refused } {
+    if set.relay.is_empty() { fail no("Gelato fetches the print file from the internet. Fill in the upload address in the settings.") }
+    let base = if set.relay.ends_with("/") { set.relay[..set.relay.len() - 1].clone() } else { set.relay.clone() }
+    let r = call(Call { method: "PUT", url: "$base/upload", headers: ["Authorization: Bearer ${set.relay_key}", "Content-Type: application/pdf"], file: path.clone() })?
+    let url = text(json(r, "The upload service")?, "url")
+    if !url.starts_with("https://") && !url.starts_with("http://127.0.0.1:") { fail no("The upload service gave no address for the file.") }
+    url
+}
+
+/// Runs in its own process, so the window never waits for the network.
+pub fn work(home: str, j: Job, fonts: leporello.font.Fonts, stamp: str) -> Report needs { std.sys.Fs, std.sys.Process } fails { leporello.store.Refused } {
+    let set = leporello.desk.load_settings(home)
+    if set.gelato_key.is_empty() { fail no("Fill in your Gelato API key in the settings first.") }
+    let p = leporello.store.load(home, j.project)?
+    let made = leporello.ops.product_of(p)?
+    if j.step == "find" { return Report { step: "find", choices: find(made, set.gelato_key)? } }
+    if j.step == "price" {
+        let wrap = leporello.export.cover(made, if made.family == .Book { p.pages.len() - 2 } else { 0 })
+        if made.family == .Book {
+            wrap = cover(get("$PRODUCTS/products/${j.uid}/cover-dimensions?pageCount=${page_count(made, p.pages.len())}", set.gelato_key)?, made)?
+        }
+        let path = std.path.join(home, "order.pdf")
+        let out: Vec<str> = []
+        leporello.ops.save(path, leporello.export.single(p, made, fonts, wrap), p, fonts, mut out)?
+        let url = upload(path, set)?
+        std.sys.Fs.remove(path) ?? ()
+        let r = read_quote(post("$ORDERS/orders:quote", set.gelato_key, quote_body(made, p.pages.len(), j, url))?)?
+        r.url = url
+        return r
+    }
+    if j.step == "draft" {
+        let v = post("$ORDERS/orders", set.gelato_key, order_body(made, p.pages.len(), j, stamp))?
+        let id = text(v, "id")
+        if id.is_empty() { fail no("Gelato didn't confirm the draft. Look on its website before trying again.") }
+        return Report { step: "draft", order: id }
+    }
+    fail no("Unknown step.")
+}
+
+/// Turns the draft into a real, paid order. Called by the window's button and nowhere else.
+pub fn place(id: str, key: str) needs { std.sys.Process } fails { leporello.store.Refused } {
+    let v = json(call(Call { method: "PATCH", url: "$ORDERS/orders/$id", headers: headers(key), body: "{\"orderType\":\"order\"}" })?, "Gelato")?
+    if text(v, "orderType") != "order" { fail no("Gelato didn't confirm the order. Look on its website before trying again.") }
+}

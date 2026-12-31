@@ -1,0 +1,42 @@
+namespace leporello.cewe
+
+const BOOK: str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<fotobook productname="Test" imagedir="trip_mcf-Dateien">
+<page pagenr="0" type="fullcover"><bundlesize width="4300" height="2100"/>
+<area areatype="textarea"><position left="2400" top="900" width="1700" height="300" rotation="0" zposition="5"/><text><![CDATA[<html><head><style>p{color:#fff}</style></head><body><p align="center"><span style="font-size:24pt; font-weight:600; color:#B23A2E;">Unsere &amp; Reise</span></p><p>2026</p></body></html>]]></text></area></page>
+<page pagenr="2" type="normalpage"><bundlesize width="4200" height="2100"/>
+<area areatype="imagearea"><position left="100" top="200" width="1000" height="500" rotation="10" zposition="2"/><image filename="safecontainer:/a.png"><cutout left="-250" top="0" scale="0.5"/></image></area>
+<area areatype="imagearea"><position left="2300" top="200" width="1000" height="500" zposition="1"/><image filename="safecontainer:/gone.jpg"/></area>
+<area areatype="clipartarea"/></page>
+</fotobook>"##
+
+test "a CEWE album is read with places, crops and words" {
+    let a = read(std.bytes.of_str(BOOK).view_of())?
+    assert a.folder == "trip_mcf-Dateien" && a.sides.len() == 2 && a.decorations == 1
+    assert a.sides[0].cover && a.sides[1].number == 2 && a.sides[1].w == 420.0
+    let p = a.sides[1].areas[0].clone()
+    assert p.x == 10.0 && p.w == 100.0 && p.turn == 10.0 && p.cut_x == -25.0 && p.file == "safecontainer:/a.png"
+    provide { std.sys.Host } {
+    let b = build(a, "trip", [])?
+    assert b.project.product == "book-square-20" && b.project.pages.len() == 32
+    let front = b.project.pages[0].items[0].clone()
+    assert front.text == "Unsere & Reise\n2026" && front.bold && front.align == .Center && front.color == "#b23a2e"
+    // The spread's left half is page 2, its right half page 3.
+    assert b.project.pages[2].items.len() == 1 && b.project.pages[3].items.len() == 1
+    assert b.project.pages[2].items[0].turn == 10.0 && b.project.pages[3].items[0].x > 15.0 && b.project.pages[3].items[0].x < 25.0
+    assert b.left_out.contains("photo not found: gone.jpg")
+    }
+}
+
+test "CEWE's crop shows the same part of the photo" {
+    // 2000 by 1000 pixels; 0.05 mm a pixel; the frame shows 1000 by 500 pixels from pixel 500 on.
+    let it = leporello.Item { id: 1, kind: .Photo, x: 0.0, y: 0.0, w: 50.0, h: 25.0 }
+    crop(mut it, Area { w: 50.0, h: 25.0, scale: 0.05, cut_x: -25.0, cut_y: 0.0 }, 2000.0, 1000.0)
+    let c = leporello.scene.crop(2000.0, 1000.0, 50.0, 25.0, it.zoom, it.focus_x, it.focus_y)
+    assert std.f64.abs(c.0 - 0.25) < 0.001 && std.f64.abs(c.2 - 0.75) < 0.001 && std.f64.abs(c.1) < 0.001 && std.f64.abs(c.3 - 0.5) < 0.001
+}
+
+test "other files are refused in words" {
+    assert (try read(std.bytes.of_str("<calendar><page/></calendar>").view_of())).is_err()
+    assert (try read(std.bytes.of_str("not xml at all <").view_of())).is_err()
+}

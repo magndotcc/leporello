@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Leporello
+Comment=Photo books and calendars
+Comment[de]=Fotobücher und Kalender
+Exec=@BIN@
+Icon=leporello
+Categories=Graphics;Photography;
+StartupWMClass=leporello

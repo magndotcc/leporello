@@ -24,12 +24,12 @@ pub fn shots(marks: Vec<leporello.scene.Mark>, photos: Vec<leporello.Photo>, px_
     out
 }
 
-priv fn around(t: leporello.scene.Turn, k: f64, shift: f64) -> svg.Transform {
+priv fn around(t: leporello.scene.Turn, k: f64, sx: f64, sy: f64) -> svg.Transform {
     let r = t.deg * 3.141592653589793 / 180.0
     let s = std.f64.sin(r)
     let c = std.f64.cos(r)
-    let e = t.cx - c * t.cx + s * t.cy + shift
-    let f = t.cy - s * t.cx - c * t.cy + shift
+    let e = t.cx - c * t.cx + s * t.cy + sx
+    let f = t.cy - s * t.cx - c * t.cy + sy
     svg.Transform { a: c * k, b: s * k, c: (0.0 - s) * k, d: c * k, e: e * k, f: f * k }
 }
 
@@ -42,8 +42,15 @@ priv fn paint(c: leporello.scene.Rgb) -> u32 { svg.pack_premul_rgba(svg.rgba(c.r
 
 /// The page `w` × `h` mm plus `bleed` on every side, at `k` pixels per millimetre.
 pub fn draw(marks: Vec<leporello.scene.Mark>, shots: Shots, fonts: leporello.font.Fonts, w: f64, h: f64, bleed: f64, k: f64) -> image.Image fails { svg.Error } {
-    let pw = std.num.max(std.f64.round((w + 2.0 * bleed) * k).to_u64(), 1)
-    let ph = std.num.max(std.f64.round((h + 2.0 * bleed) * k).to_u64(), 1)
+    part(marks, shots, fonts, 0.0 - bleed, 0.0 - bleed, w + 2.0 * bleed, h + 2.0 * bleed, k)?
+}
+
+/// Draws only the part of the page that starts at (`x0`, `y0`), for looking closely.
+pub fn part(marks: Vec<leporello.scene.Mark>, shots: Shots, fonts: leporello.font.Fonts, x0: f64, y0: f64, w: f64, h: f64, k: f64) -> image.Image fails { svg.Error } {
+    let sx = 0.0 - x0
+    let sy = 0.0 - y0
+    let pw = std.num.max(std.f64.round(w * k).to_u64(), 1)
+    let ph = std.num.max(std.f64.round(h * k).to_u64(), 1)
     let canvas = svg.canvas_try_new(pw, ph)?
     svg.canvas_clear(mut canvas, 0xffffffff)
     let scratch = svg.raster_scratch_new(pw, ph)
@@ -53,16 +60,16 @@ pub fn draw(marks: Vec<leporello.scene.Mark>, shots: Shots, fonts: leporello.fon
             .Rect { x, y, w, h, fill, turn } => {
                 path.clear()
                 svg.build_rect_path(mut path, x, y, w, h, 0.0, 0.0)
-                svg.raster_fill_solid(mut canvas, path, around(turn, k, bleed), .NonZero, paint(fill), mut scratch)
+                svg.raster_fill_solid(mut canvas, path, around(turn, k, sx, sy), .NonZero, paint(fill), mut scratch)
             }
             .Empty { x, y, w, h, turn } => {
                 path.clear()
                 svg.build_rect_path(mut path, x, y, w, h, 0.0, 0.0)
-                svg.raster_fill_solid(mut canvas, path, around(turn, k, bleed), .NonZero, svg.pack_premul_rgba(svg.rgba(222, 222, 222, 255)), mut scratch)
+                svg.raster_fill_solid(mut canvas, path, around(turn, k, sx, sy), .NonZero, svg.pack_premul_rgba(svg.rgba(222, 222, 222, 255)), mut scratch)
             }
             .Text { x, y, size, font, text, ink, turn } => {
                 let f = fonts.all[font].clone()
-                let base = around(turn, k, bleed)
+                let base = around(turn, k, sx, sy)
                 let scale = size / f.units
                 let at = x
                 for c in text.chars() {
@@ -78,7 +85,7 @@ pub fn draw(marks: Vec<leporello.scene.Mark>, shots: Shots, fonts: leporello.fon
             .Photo { x, y, w, h, photo, u0, v0, u1, v1, turn } => {
                 for i in 0..shots.ids.len() {
                     if shots.ids[i] == photo {
-                        place(mut canvas, shots.images[i], around(turn, k, bleed), [x, y, w, h], [u0, v0, u1, v1])
+                        place(mut canvas, shots.images[i], around(turn, k, sx, sy), [x, y, w, h], [u0, v0, u1, v1])
                     }
                 }
             }

@@ -1,0 +1,181 @@
+/// Colors, icons and controls shared by all screens. Neutral greys, so the photos are the only color.
+namespace leporello.desk
+
+pub struct Look { pub bg: u32, pub panel: u32, pub raised: u32, pub line: u32, pub text: u32, pub quiet: u32, pub strong: u32, pub on_strong: u32, pub warn: u32, pub ends: bool = false }
+
+/// For tools near the right edge of the window: their names open to the left.
+fn ending(l: Look) -> Look { Look { ends: true, ..l } }
+
+pub fn look(dark: bool) -> Look {
+    if dark { Look { bg: 0x1b1b1b, panel: 0x242424, raised: 0x303030, line: 0x3a3a3a, text: 0xececec, quiet: 0xa3a3a3, strong: 0xececec, on_strong: 0x1b1b1b, warn: 0xe5a08f } }
+    else { Look { bg: 0xe4e4e4, panel: 0xf6f6f6, raised: 0xffffff, line: 0xd2d2d2, text: 0x1f1f1f, quiet: 0x666666, strong: 0x262626, on_strong: 0xffffff, warn: 0xa0402f } }
+}
+
+pub const BLUE: u32 = 0x2f6fde
+
+fn c(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+fn theme(s: State) -> ui.tokens.Theme { if s.set.dark { .Dark } else { .Light } }
+fn px(n: f64) -> ui.Sizing { .Fixed { pt: n.to_f32() } }
+
+fn words(mut v: ui.View<Msg>, key: str, text: str, size: f32, face: u8, ink: u32) {
+    let st = v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(c(ink)) })
+    v.text_box(key, text, .Fill, .Hug, st)
+}
+
+fn button(mut v: ui.View<Msg>, key: str, label: str, w: ui.Sizing, l: Look, strong: bool, move msg: Msg) {
+    let bg = if strong { l.strong } else { l.raised }
+    let st = v.style(ui.Style {
+        font: ui.Font.aligned(13.0, if strong { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Center)
+        pad: ui.Insets.xy(12.0, 7.0), radius: 6.0, border_w: 1.0
+        bg: .Some(c(bg)), hover_bg: .Some(c(if strong { l.quiet } else { l.line })), pressed_bg: .Some(c(l.line))
+        border: .Some(c(if strong { l.strong } else { l.line })), color: .Some(c(if strong { l.on_strong } else { l.text }))
+    })
+    v.button_box(key, label, w, .Fixed { pt: 32.0 }, st, move msg)
+}
+
+/// A small label above a group of controls.
+fn head(mut v: ui.View<Msg>, key: str, text: str, l: Look) { words(mut v, key, text, 12.0, ui.FACE_MEDIUM, l.quiet) }
+
+fn rule(mut v: ui.View<Msg>, key: str, l: Look) {
+    let st = v.style(ui.Style { bg: .Some(c(l.line)) })
+    v.rect(key, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 }, style: st })
+}
+
+/// Line drawings on a 24 by 24 grid: M starts a line, L goes on, O is a circle with center and radius.
+fn drawing(name: str) -> str {
+    let all = [
+        ("back", "M 15 5 L 8 12 L 15 19"), ("next", "M 9 5 L 16 12 L 9 19"), ("close", "M 6 6 L 18 18 M 18 6 L 6 18"), ("plus", "M 12 5 L 12 19 M 5 12 L 19 12"), ("minus", "M 5 12 L 19 12"),
+        ("undo", "M 9 5 L 4 10 L 9 15 M 4 10 L 15 10 L 19 12 L 20 15 L 19 18 L 15 20 L 11 20"), ("redo", "M 15 5 L 20 10 L 15 15 M 20 10 L 9 10 L 5 12 L 4 15 L 5 18 L 9 20 L 13 20"),
+        ("photos", "M 3 5 L 21 5 L 21 19 L 3 19 L 3 5 M 3 16 L 9 10 L 14 15 L 17 12 L 21 16 O 15.5 9 1.5"), ("layouts", "M 3 4 L 21 4 L 21 20 L 3 20 L 3 4 M 12 4 L 12 20 M 12 12 L 21 12"),
+        ("text", "M 5 7 L 5 4 L 19 4 L 19 7 M 12 4 L 12 20 M 9 20 L 15 20"), ("shapes", "M 3 11 L 13 11 L 13 21 L 3 21 L 3 11 O 15.5 8 5"), ("paper", "M 6 3 L 15 3 L 19 7 L 19 21 L 6 21 L 6 3 M 15 3 L 15 7 L 19 7"),
+        ("project", "M 4 7 L 14 7 M 18 7 L 20 7 O 16 7 2 M 4 17 L 6 17 M 10 17 L 20 17 O 8 17 2"), ("calendar", "M 4 6 L 20 6 L 20 20 L 4 20 L 4 6 M 4 10 L 20 10 M 8 3 L 8 7 M 16 3 L 16 7"),
+        ("trash", "M 4 7 L 20 7 M 9 7 L 9 4 L 15 4 L 15 7 M 6 7 L 7 21 L 17 21 L 18 7 M 10 11 L 10 17 M 14 11 L 14 17"), ("copy", "M 8 8 L 20 8 L 20 20 L 8 20 L 8 8 M 16 8 L 16 4 L 4 4 L 4 16 L 8 16"),
+        ("turn", "M 19 12 L 18 16 L 15 18.5 L 11 19 L 7 17 L 5 13 L 6 9 L 9 6 L 13 5 L 17 7 M 17 3 L 17 7 L 13 7"), ("eye", "M 2 12 L 6 7.5 L 12 5.5 L 18 7.5 L 22 12 L 18 16.5 L 12 18.5 L 6 16.5 L 2 12 O 12 12 3"),
+        ("guides", "M 3 3 L 21 3 L 21 21 L 3 21 L 3 3 M 7 7 L 10 7 M 14 7 L 17 7 L 17 10 M 17 14 L 17 17 L 14 17 M 10 17 L 7 17 L 7 14 M 7 10 L 7 7"), ("fit", "M 4 9 L 4 4 L 9 4 M 15 4 L 20 4 L 20 9 M 20 15 L 20 20 L 15 20 M 9 20 L 4 20 L 4 15"),
+        ("moveleft", "M 11 4 L 20 4 L 20 20 L 11 20 L 11 4 M 8 12 L 2 12 M 5 9 L 2 12 L 5 15"), ("moveright", "M 4 4 L 13 4 L 13 20 L 4 20 L 4 4 M 16 12 L 22 12 M 19 9 L 22 12 L 19 15"), ("down", "M 6 9 L 12 15 L 18 9"),
+        ("front", "M 8 8 L 20 8 L 20 20 L 8 20 L 8 8 M 8 12 L 4 12 L 4 4 L 12 4 L 12 8 M 11 11 L 17 17 M 11 17 L 17 11"), ("lower", "M 4 4 L 16 4 L 16 16 L 4 16 L 4 4 M 16 12 L 20 12 L 20 20 L 12 20 L 12 16"),
+        ("left", "M 4 3 L 4 21 M 8 7 L 20 7 L 20 10 L 8 10 L 8 7 M 8 14 L 15 14 L 15 17 L 8 17 L 8 14"), ("center", "M 12 3 L 12 7 M 12 10 L 12 14 M 12 17 L 12 21 M 5 7 L 19 7 L 19 10 L 5 10 L 5 7 M 8 14 L 16 14 L 16 17 L 8 17 L 8 14"),
+        ("right", "M 20 3 L 20 21 M 16 7 L 4 7 L 4 10 L 16 10 L 16 7 M 16 14 L 9 14 L 9 17 L 16 17 L 16 14"), ("top", "M 3 4 L 21 4 M 7 8 L 7 20 L 10 20 L 10 8 L 7 8 M 14 8 L 14 15 L 17 15 L 17 8 L 14 8"),
+        ("middle", "M 3 12 L 7 12 M 10 12 L 14 12 M 17 12 L 21 12 M 7 5 L 7 19 L 10 19 L 10 5 L 7 5 M 14 8 L 14 16 L 17 16 L 17 8 L 14 8"), ("bottom", "M 3 20 L 21 20 M 7 16 L 7 4 L 10 4 L 10 16 L 7 16 M 14 16 L 14 9 L 17 9 L 17 16 L 14 16"),
+        ("spread", "M 3 4 L 3 20 M 21 4 L 21 20 M 9 8 L 15 8 L 15 16 L 9 16 L 9 8"), ("tleft", "M 4 6 L 20 6 M 4 10 L 14 10 M 4 14 L 20 14 M 4 18 L 12 18"), ("tcenter", "M 4 6 L 20 6 M 7 10 L 17 10 M 4 14 L 20 14 M 8 18 L 16 18"), ("tright", "M 4 6 L 20 6 M 10 10 L 20 10 M 4 14 L 20 14 M 12 18 L 20 18"),
+        ("folder", "M 3 6 L 9 6 L 11 8 L 21 8 L 21 19 L 3 19 L 3 6"), ("up", "M 12 19 L 12 5 M 6 11 L 12 5 L 18 11"), ("frame", "M 4 4 L 20 4 L 20 20 L 4 20 L 4 4 M 12 9 L 12 15 M 9 12 L 15 12"), ("line", "M 4 12 L 20 12"), ("sun", "O 12 12 4 M 12 3 L 12 5 M 12 19 L 12 21 M 3 12 L 5 12 M 19 12 L 21 12 M 6 6 L 7 7 M 17 17 L 18 18 M 18 6 L 17 7 M 7 17 L 6 18"),
+        ("settings", "O 12 12 3 O 12 12 7 M 12 2 L 12 5 M 12 19 L 12 22 M 2 12 L 5 12 M 19 12 L 22 12"), ("print", "M 7 9 L 7 3 L 17 3 L 17 9 M 7 17 L 3 17 L 3 9 L 21 9 L 21 17 L 17 17 M 7 14 L 17 14 L 17 21 L 7 21 L 7 14"),
+    ]
+    for d in all { if d.0 == name { return d.1.clone() } }
+    ""
+}
+
+fn icon(mut v: ui.View<Msg>, key: str, name: str, size: f32, ink: u32) {
+    let line = drawing(name)
+    v.canvas(key, ui.Size { w: size, h: size }) { mut g, _ =>
+        let st = ui.canvas.StrokeStyle { width: 1.5, ink: c(ink) }
+        let k = size / 24.0
+        let n: [f32; 3] = [0.0, 0.0, 0.0]
+        let have: u64 = 0
+        let op = ""
+        let px: f32 = 0.0
+        let py: f32 = 0.0
+        for w in line.split(" ") {
+            if w == "M" || w == "L" || w == "O" { op = w.clone(); have = 0; continue }
+            n[have] = (std.num.parse_f64(w) ?? 0.0).to_f32() * k
+            have += 1
+            if op == "O" { if have == 3 { g.arc(ui.canvas.Pt.new(n[0], n[1]), n[2], 0.0, 6.2831, st) } }
+            else if have == 2 { if op == "L" { g.line(ui.canvas.Pt.new(px, py), ui.canvas.Pt.new(n[0], n[1]), st) }; px = n[0]; py = n[1] }
+        }
+    }
+    v.decorative()
+}
+
+priv fn tip_box(mut v: ui.View<Msg>, tip: str, l: Look) {
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let box = v.style(ui.Style { bg: .Some(c(l.strong)), radius: 4.0, pad: ui.Insets.xy(8.0, 0.0), overlay: true, blocks_input: false, shadow_blur: 8.0, shadow_dy: 2.0, shadow_alpha: 0.2 })
+    let ink = v.style(ui.Style { font, color: .Some(c(l.on_strong)) })
+    let wide = v.measure_text(tip, font) + 18.0
+    v.row("t", ui.Box { w: .Fixed { pt: wide }, h: .Fixed { pt: 24.0 }, align: .Center, style: box }) { mut v => v.text("w", tip, ink); v.decorative() }
+}
+
+/// A square button with a drawing. Its name shows when the mouse rests on it.
+fn tool(mut v: ui.View<Msg>, key: str, name: str, tip: str, l: Look, on: bool, able: bool, move msg: Msg) {
+    let ground = if on { l.line } else { l.panel }
+    let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), radius: 6.0, bg: .Some(c(ground)), hover_bg: .Some(c(if able { l.line } else { ground })) })
+    let id = v.scope_id().child(key)
+    let near = v.hover_within(id)
+    v.stack(key, ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 32.0 } }) { mut v =>
+        v.button_box("b", tip, .Fill, .Fill, st, move msg)
+        if !able { v.describe(ui.DISABLED, "") }
+        v.row("i", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v => v.decorative(); icon(mut v, "d", name, 20.0, if able { l.text } else { l.line }) }
+        if near { v.row("tip", ui.Box { w: .Fixed { pt: 32.0 }, h: .Fixed { pt: 60.0 }, justify: if l.ends { .End } else { .Start }, pad: ui.Insets { top: 36.0 } }) { mut v => tip_box(mut v, tip, l) } }
+    }
+}
+
+fn stepper(mut v: ui.View<Msg>, key: str, label: str, value: str, l: Look, move less: Msg, move more: Msg) {
+    v.row(key, ui.Box { gap: 6.0, align: .Center }) { mut v =>
+        v.row("l", ui.Box { w: .Fixed { pt: 120.0 } }) { mut v => words(mut v, "t", label, 13.0, ui.FACE_REGULAR, l.quiet) }
+        button(mut v, "less", "‹", .Fixed { pt: 34.0 }, l, false, move less)
+        v.row("v", ui.Box { w: .Fixed { pt: 40.0 } }) { mut v => let st = v.style(ui.Style { font: ui.Font.aligned(13.0, ui.FACE_MEDIUM, .Center), color: .Some(c(l.text)) }); v.text_box("t", value, .Fill, .Hug, st) }
+        button(mut v, "more", "›", .Fixed { pt: 34.0 }, l, false, move more)
+    }
+}
+
+fn field_style(mut v: ui.View<Msg>, l: Look) -> ui.StyleId { field_look(mut v, l, false) }
+
+/// An empty field shows what belongs in it, fainter than anything typed.
+fn hint_style(mut v: ui.View<Msg>, l: Look, f: ui.TextField) -> ui.StyleId { field_look(mut v, l, f.value.is_empty()) }
+
+priv fn field_look(mut v: ui.View<Msg>, l: Look, faint: bool) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 7.0), radius: 5.0, border_w: 1.0, bg: .Some(c(l.raised)), border: .Some(c(l.line)), color: .Some(c(if faint { 0x8c8c8c } else { l.text })) })
+}
+
+const INKS: [str; 8] = ["#1f1f1f", "#ffffff", "#7a7a7a", "#b23a2e", "#2f5d8a", "#3f6f4f", "#b07d2b", "#6b4a7a"]
+const PAPERS: [str; 8] = ["#ffffff", "#f5f1e8", "#e9e9e9", "#1f1f1f", "#e8eef3", "#eaf0ea", "#f6e9e4", "#2b3a4a"]
+
+
+fn swatches(mut v: ui.View<Msg>, key: str, colors: [str], now: str, l: Look, make: |str| -> Msg) {
+    v.row(key, ui.Box { gap: 4.0 }) { mut v =>
+        for i in 0..colors.len() {
+            let q = leporello.scene.rgb(colors[i])
+            let rgb = q.r.to_u32() * 65536 + q.g.to_u32() * 256 + q.b.to_u32()
+            let on = colors[i] == now
+            let st = v.style(ui.Style { font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), bg: .Some(c(rgb)), hover_bg: .Some(c(rgb)), border_w: if on { 3.0 } else { 1.0 }, border: .Some(c(if on { BLUE } else { l.line })), hover_border: .Some(c(BLUE)), radius: 5.0 })
+            v.row_ix(i, ui.Box { w: .Fixed { pt: 25.0 } }) { mut v => v.button_box("c", colors[i], .Fixed { pt: 25.0 }, .Fixed { pt: 25.0 }, st, make(colors[i])) }
+        }
+    }
+}
+
+/// A slider in the app's own colors. `step` is the smallest change.
+fn slider(mut v: ui.View<Msg>, key: str, label: str, value: f64, lo: f64, hi: f64, step: f64, width: f64, l: Look, make: |f64| -> Msg) {
+    let part = std.num.clamp((value - lo) / (hi - lo), 0.0, 1.0)
+    let at = part * (width - 16.0)
+    let clear = v.style(ui.Style { font: ui.Font.sized(0.0, 0), pad: ui.Insets.zero(), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()) })
+    let rail = v.style(ui.Style { bg: .Some(c(l.line)), corners: .Capsule })
+    let done = v.style(ui.Style { bg: .Some(c(BLUE)), corners: .Capsule })
+    let knob_st = v.style(ui.Style { bg: .Some(c(0xffffff)), corners: .Circle, border_w: 1.5, border: .Some(c(BLUE)) })
+    v.stack(key, ui.Box { w: px(width), h: .Fixed { pt: 22.0 } }) { mut v =>
+        v.button_box("b", label, .Fill, .Fill, clear, make(std.num.min(value + step, hi)))
+        v.on_drag() { e =>
+            if e.kind is .Cancel { return .None }
+            let r = std.num.clamp((e.x - e.rect.x - 8.0).to_f64() / (width - 16.0), 0.0, 1.0)
+            let next = lo + std.f64.round(r * (hi - lo) / step) * step
+            if std.f64.abs(next - value) < step / 2.0 { .None } else { .Some(make(next)) }
+        }
+        v.on_key(.Left, ui.Mods {}, make(std.num.max(value - step, lo)))
+        v.on_key(.Right, ui.Mods {}, make(std.num.min(value + step, hi)))
+        v.col("r", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => v.decorative(); v.rect("s", ui.Box { w: .Fill, h: .Fixed { pt: 4.0 }, style: rail }) }
+        v.col("d", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets.xy(8.0, 0.0) }) { mut v => v.decorative(); v.rect("s", ui.Box { w: px(at), h: .Fixed { pt: 4.0 }, style: done }) }
+        v.col("k", ui.Box { h: .Fill, justify: .Center, pad: ui.Insets { left: at.to_f32() } }) { mut v => v.decorative(); v.rect("s", ui.Box { w: .Fixed { pt: 16.0 }, h: .Fixed { pt: 16.0 }, style: knob_st }) }
+    }
+}
+
+/// A list that opens on a click.
+fn choice(mut v: ui.View<Msg>, s: State, key: str, options: Vec<str>, now: u64, make: |u64| -> Msg) {
+    let l = look(s.set.dark)
+    let st = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_REGULAR), pad: ui.Insets.xy(10.0, 7.0), radius: 5.0, border_w: 1.0, bg: .Some(c(l.raised)), hover_bg: .Some(c(l.raised)), border: .Some(c(l.line)), hover_border: .Some(c(l.quiet)), color: .Some(c(l.text)) })
+    v.col(key, ui.Box { gap: 4.0 }) { mut v =>
+        v.stack("top", ui.Box { h: .Fixed { pt: 34.0 } }) { mut v =>
+            v.button_box("b", if now < options.len() { options[now].clone() } else { "" }, .Fill, .Fill, st, .Toggle(key.clone()))
+            v.describe(if s.open == key { ui.EXPANDED } else { 0 }, "")
+            v.row("i", ui.Box { h: .Fill, align: .Center, justify: .End, pad: ui.Insets.xy(9.0, 0.0) }) { mut v => v.decorative(); icon(mut v, "d", "down", 16.0, l.quiet) }
+        }
+        if s.open == key { ui.kit.menu(mut v, "list", options, theme(s), make) }
+    }
+}

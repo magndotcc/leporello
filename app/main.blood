@@ -19,7 +19,7 @@ pub fn flags(args: Vec<str>) -> str fails { leporello.store.Refused } {
         if key == "out" { continue }
         if key == "paths" { paths.push(quote(v)); continue }
         if key == "photos" { photos.push(v.clone()); continue }
-        let words = ["project", "title", "product", "lang", "state", "kind", "text", "font", "align", "color", "background", "printer", "dir", "path"]
+        let words = ["project", "title", "product", "lang", "state", "kind", "text", "font", "align", "color", "background", "printer", "dir", "path", "border_color", "order"]
         let word = false
         for w in words { if w == key { word = true } }
         let raw = if word { quote(v) } else { v }
@@ -36,7 +36,7 @@ priv fn value_of(args: Vec<str>, flag: str) -> Option<str> {
 }
 
 priv fn help() -> str {
-    let out = "Leporello: photo books and calendars\n\n  leporello               open the app\n  leporello serve         run the background service for agents\n  leporello mcp           MCP over stdin and stdout\n  leporello help          this text\n\nOperations. Arguments are --name value, or one JSON object:\n\n"
+    let out = "Leporello: photo books and calendars\n\n  leporello               open the app\n  leporello serve         run the background service for agents\n  leporello mcp           MCP over stdin and stdout\n  leporello connect       tell the agents on this computer about Leporello\n  leporello help          this text\n\nOperations. Arguments are --name value, or one JSON object:\n\n"
     for t in leporello.ops.tools() {
         out.push("  ${t.name}\n      ${t.about}\n")
     }
@@ -84,6 +84,14 @@ pub fn main() -> u8 {
             // From autumn on, people make next year's calendar.
             let year = if today.m >= 7 { today.y + 1 } else { today.y }
             if args.is_empty() { return window(home, year)? }
+            if args[0] == "_job" { return leporello.desk.job(home, leporello.font.Fonts.load()?, "${std.sys.Clock.wall().ns / 1_000_000_000}") }
+            if args[0] == "connect" {
+                let me = std.sys.Process.self_path()?
+                let known = leporello.connect.agents(user()?, me)
+                std.sys.Stdio.write_out(if known.is_empty() { "No agent found.\n" } else { "These agents know Leporello now: ${std.text.join(known, ", ")}\n" })?
+                std.sys.Stdio.write_out(if leporello.connect.service(user()?, me) { "The background service is running.\n" } else { "The background service couldn't be started. Agents don't need it for the command line or MCP.\n" })?
+                return 0
+            }
             if args[0] == "_screens" && args.len() == 2 { return leporello.desk.screens(home, user()?, year, leporello.font.Fonts.load()?, args[1]) }
             if args[0] == "serve" { return serve(home, year)? }
             cli(home, args, year)?
@@ -102,7 +110,7 @@ priv fn user() -> str needs { std.sys.Env } fails { leporello.store.Refused } {
     std.sys.Env.var("HOME") ?? std.sys.Env.var("USERPROFILE") ?? { fail leporello.store.Refused { why: "There is no home folder." } }
 }
 
-priv fn window(home: str, year: i64) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } fails { leporello.store.Refused, leporello.font.BadFont } {
+priv fn window(home: str, year: i64) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, std.sys.Stdio } fails { leporello.store.Refused, leporello.font.BadFont } {
     let code = leporello.desk.run(home, user()?, year, leporello.font.Fonts.load()?)
     if code != 0 { std.sys.Stdio.eprintln("The window can't open here. Everything also works from the command line: leporello help") }
     code

@@ -1,54 +1,112 @@
-/// What the window shows and what happens when you use it. Drawing is in desk_view.blood.
+/// What the window shows and what happens when you use it. Drawing is in the desk_*view files.
 namespace leporello.desk
 
 @derive(Copy, Eq, Show)
 pub enum Screen { Home, New, Editor, Order, Settings }
 
 @derive(Copy, Eq, Show)
-pub enum Grab { None, Move, Resize { corner: u64 }, Pan }
+pub enum Tab { Photos, Layouts, Text, Shapes, Paper, Project }
+
+/// What the hand is holding on the page.
+@derive(Copy, Eq, Show)
+pub enum Grab { None, Move, Resize { handle: u64 }, Rotate, Crop, Hand, Box }
 
 pub enum Msg {
     Tick
     Go { to: Screen }
+    Toggle { what: str }
+    // Start screen and new project
+    Shelf { index: u64 }
     PickProduct { index: u64 }
     Open { index: u64 }
+    AskRemove { index: u64 }
+    Remove
+    ImportCewe { path: str }
     Browse { path: str }
     TakeFolder
     Create
     Title { change: ui.FieldChange }
-    NextState { step: i64 }
-    NextMonth { step: i64 }
+    Land { index: u64 }
+    Month { index: u64 }
+    Year { step: i64 }
+    CalendarLang { lang: str }
+    // Editor
+    Tab { to: Tab }
     ShowPage { index: u64 }
-    Press { x: f64, y: f64, clicks: u32 }
-    Drag { x: f64, y: f64 }
+    Strip { step: i64 }
+    Press { x: f64, y: f64, clicks: u32, shift: bool, right: bool, middle: bool }
+    Drag { x: f64, y: f64, shift: bool }
     Release
-    Zoom { by: f64 }
+    Wheel { x: f64, y: f64, dx: f64, dy: f64, zoom: bool, fine: bool }
+    Lift { id: u64, x: f64, y: f64 }
+    Carry { x: f64, y: f64 }
+    Drop
+    Closer { by: f64 }
+    Fit
+    Guides
+    Preview
+    Unused
     Nudge { dx: f64, dy: f64 }
     Escape
     Delete
     Undo
-    AddText
-    AddFrame
-    UsePhoto { id: u64 }
-    NextLayout
-    Turn
-    Size { by: f64 }
+    Redo
+    Duplicate
+    Copy
+    Paste
+    All
+    Order { to: str }
+    Line_up { how: str }
+    Menu { index: u64 }
+    Num { index: u64, change: ui.FieldChange }
+    Hex { change: ui.FieldChange }
+    Crop { zoom: f64 }
+    Edge { mm: f64 }
+    EdgeInk { color: str }
     Bold
-    Serif
+    Font { index: u64 }
     Side { to: leporello.Align }
     Ink { color: str }
     Paper { color: str }
+    PaperAll
+    AddText { style: u64 }
+    AddShape { line: bool }
+    AddMonth { year: bool }
+    AddFrame
+    Frames { count: u64 }
+    Layout { index: u64 }
+    Full
+    Gap { mm: f64 }
+    Turn
     Line { index: u64, change: ui.FieldChange }
-    AddLine
+    /// Starts a new line where the caret is, as Enter does.
+    SplitLine { index: u64 }
+    /// Backspace at the start of a line puts it at the end of the one above.
+    JoinLine { index: u64 }
+    GoLine { index: u64 }
     MorePages
     FewerPages
-    Redo
+    CopyPages
+    MovePages { step: i64 }
+    Again
     MorePhotos
     Language
     Dark
+    // Printing
     Export { printer: str }
     OpenCewe
+    Printer { index: u64 }
+    ShowFiles
+    ShowData
+    ShowProblem { index: u64 }
     Connect
+    NoAgents
+    Form { index: u64, change: ui.FieldChange }
+    Copies { step: i64 }
+    Stock { index: u64 }
+    Ask { step: str }
+    Way { index: u64 }
+    Place
 }
 
 @derive(std.Json)
@@ -57,13 +115,24 @@ pub struct Settings {
     pub dark: bool = false
     pub gelato_key: str = ""
     pub relay: str = ""
+    pub relay_key: str = ""
+    pub ship: leporello.gelato.Address = leporello.gelato.Address {}
     /// Whether the question about connecting agents was answered.
     pub agents_asked: bool = false
 }
 
-pub struct Entry { pub name: str, pub title: str, pub product: str }
+pub struct Entry { pub name: str, pub title: str, pub product: str, pub w: f64, pub h: f64, pub pages: u64, pub rev: u64 }
+/// Something to look at before printing. `page` counts from 1; 0 means the whole project.
+pub struct Problem { pub page: u64, pub item: u64, pub line: str }
 pub struct Thumb { pub page: u64, pub stamp: u64, pub image: ui.ImageId }
 pub struct Pic { pub photo: u64, pub image: ui.ImageId }
+pub struct Cover { pub name: str, pub rev: u64, pub image: ui.ImageId }
+pub struct Peek { pub path: str, pub image: ui.ImageId, pub w: f32 = 0.0, pub h: f32 = 0.0, pub done: bool = false }
+/// The visible part of one page on the stage, in points from the stage's corner.
+pub struct Sheet { pub page: u64, pub stamp: u64 = 0, pub image: ui.ImageId = ui.ImageId.none(), pub x: f64 = 0.0, pub y: f64 = 0.0, pub w: f64 = 0.0, pub h: f64 = 0.0 }
+/// A photo on its way from the tray to the page, in window points.
+@derive(Copy)
+pub struct Ghost { pub id: u64, pub x: f64, pub y: f64, pub from_x: f64, pub from_y: f64, pub moved: bool = false }
 
 pub struct State {
     pub home: str = ""
@@ -75,10 +144,16 @@ pub struct State {
     pub note: str = ""
     pub bad: bool = false
     pub recent: Vec<Entry> = []
+    pub shelf: u64 = 0
+    /// The list or question that is open, by name.
+    pub open: str = ""
+    pub doomed: u64 = 0
     // New project
     pub product: u64 = 0
     pub folder: str = ""
     pub folders: Vec<str> = []
+    pub albums: Vec<str> = []
+    pub peeks: Vec<Peek> = []
     pub here: u64 = 0
     pub source: str = ""
     pub title: ui.TextField = ui.TextField {}
@@ -90,30 +165,79 @@ pub struct State {
     pub name: str = ""
     pub p: leporello.Project = leporello.Project { title: "", product: "" }
     pub made: leporello.Product = leporello.Product { id: "", family: .Poster, en: "", de: "", w: 1.0, h: 1.0, bleed: 0.0, safe: 0.0, min_pages: 1, max_pages: 1, step: 1 }
+    pub tab: Tab = .Photos
+    /// The page being worked on. In a book, its neighbour is on the stage too.
     pub page: u64 = 0
-    pub picked: u64 = 0
-    pub layout: u64 = 0
+    pub strip: i64 = 0
+    pub picked: Vec<u64> = []
+    pub zoom: f64 = 1.0
+    /// Scrolling that has not yet turned a page.
+    pub turning: f64 = 0.0
+    pub pan_x: f64 = 0.0
+    pub pan_y: f64 = 0.0
+    pub guides: bool = true
+    pub preview: bool = false
+    pub unused: bool = false
+    pub full: bool = false
+    pub gap: f64 = 3.0
     pub grab: Grab = .None
     pub from_x: f64 = 0.0
     pub from_y: f64 = 0.0
-    pub start: Option<leporello.Item> = .None
+    pub at_x: f64 = 0.0
+    pub at_y: f64 = 0.0
+    /// The picked items as they were when the drag began.
+    pub start: Vec<leporello.Item> = []
     pub moved: bool = false
+    /// Where a drag snapped to, in millimetres on the current page.
+    pub snap_x: Option<f64> = .None
+    pub snap_y: Option<f64> = .None
+    pub ghost: Option<Ghost> = .None
+    pub menu: Option<(f64, f64)> = .None
+    pub clip: Vec<leporello.Item> = []
     pub lines: Vec<ui.TextField> = []
-    pub issues: Vec<str> = []
+    /// Left, top, width, height, turn, text size.
+    pub nums: Vec<ui.TextField> = []
+    pub hex: ui.TextField = ui.TextField {}
+    pub issues: Vec<Problem> = []
+    /// How to print: 0 CEWE, 1 Gelato, 2 a PDF for anyone.
+    pub press: u64 = 0
     pub files: Vec<str> = []
+    pub can_undo: bool = false
+    pub can_redo: bool = false
+    pub merge: str = ""
+    pub merge_at: i64 = 0
     // Pictures on the graphics card
-    pub big: ui.ImageId = ui.ImageId.none()
-    pub big_stamp: u64 = 0
+    pub sheets: Vec<Sheet> = []
     pub thumbs: Vec<Thumb> = []
     pub pics: Vec<Pic> = []
+    pub covers: Vec<Cover> = []
     pub shots: leporello.raster.Shots = leporello.raster.Shots {}
+    pub shots_k: f64 = 0.0
     pub drop: Vec<ui.ImageId> = []
-    pub wide: f32 = 1240.0
-    pub tall: f32 = 820.0
+    /// Settings and address, in the order of FORM.
+    pub form: Vec<ui.TextField> = []
+    pub agents: Vec<str> = []
+    // Ordering at Gelato
+    pub job: str = ""
+    pub waited: u64 = 0
+    pub copies: u64 = 1
+    pub choices: Vec<leporello.gelato.Choice> = []
+    pub choice: u64 = 0
+    pub quote: leporello.gelato.Report = leporello.gelato.Report {}
+    pub quote_rev: u64 = 0
+    pub way: u64 = 0
+    pub draft: str = ""
+    pub placed: bool = false
+    pub wide: f32 = 1360.0
+    pub tall: f32 = 860.0
 }
 
-pub fn State.t(s: State, en: str, de: str) -> str { if s.set.lang == "de" { de.clone() } else { en.clone() } }
+pub const LEFT: f64 = 292.0
+pub const RIGHT: f64 = 272.0
+pub const TOP: f64 = 56.0
+pub const BOTTOM: f64 = 132.0
 
+pub fn State.t(s: State, en: str, de: str) -> str { if s.set.lang == "de" { de.clone() } else { en.clone() } }
 pub fn State.say(mut s: State, en: str, de: str) { s.note = s.t(en, de); s.bad = false }
 pub fn State.warn(mut s: State, why: str) { s.note = why.clone(); s.bad = true }
 
@@ -127,10 +251,7 @@ pub fn load_settings(home: str) -> Settings needs { std.sys.Fs } {
 /// Holds the Gelato key, so only this user may read it.
 pub fn State.keep_settings(mut s: State) needs { std.sys.Fs } {
     let ok = try {
-        std.sys.Fs.make_dir_all(s.home)?
-        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(settings_path(s.home)), .Truncate, 0o600)?
-        defer std.sys.Fs.close_quiet(move fd)
-        std.sys.Fs.write_all(fd, std.json.encode(s.set))?
+        leporello.store.write_private(settings_path(s.home), std.json.encode(s.set))?
         true
     } catch { std.sys.IoError { .. } => false }
     if !ok { let why = s.t("The settings couldn't be saved.", "Die Einstellungen konnten nicht gespeichert werden."); s.warn(why) }
@@ -140,91 +261,223 @@ pub fn State.refresh(mut s: State) needs { std.sys.Fs } {
     s.recent = []
     for n in leporello.store.list(s.home) {
         if (try leporello.store.load(s.home, n)) is .Ok(p) {
-            let what = if leporello.product(p.product) is .Some(m) { m.name(s.set.lang) } else { p.product.clone() }
-            s.recent.push(Entry { name: n.clone(), title: if p.title.is_empty() { n.clone() } else { p.title.clone() }, product: what })
+            let e = Entry { name: n.clone(), title: if p.title.is_empty() { n.clone() } else { p.title.clone() }, product: p.product.clone(), w: 1.0, h: 1.0, pages: p.pages.len(), rev: p.rev }
+            if leporello.product(p.product) is .Some(m) { e.product = m.name(s.set.lang); e.w = m.w; e.h = m.h }
+            s.recent.push(move e)
         }
     }
 }
 
+const PEEKS: u64 = 40
+
 pub fn State.browse(mut s: State, path: str) needs { std.sys.Fs } {
     let found = std.sys.Fs.list(path) catch { std.sys.IoError { .. } => { let why = s.t("That folder can't be opened.", "Dieser Ordner lässt sich nicht öffnen."); s.warn(why); return } }
+    s.note = ""
     s.folder = path.clone()
     s.folders = []
+    s.albums = []
     s.here = 0
+    for k in s.peeks { s.drop.push(k.image) }
+    s.peeks = []
+    let files: Vec<str> = []
     for e in found {
         if e.name.starts_with(".") { continue }
         if e.kind is .Dir { s.folders.push(e.name.clone()) }
-        else if leporello.ops.is_photo(e.name) { s.here += 1 }
+        else if leporello.ops.is_photo(e.name) { s.here += 1; files.push(e.name.clone()) }
+        else if e.name.lower().ends_with(".mcf") || e.name.lower().ends_with(".mcfx") { s.albums.push(e.name.clone()) }
     }
     s.folders.sort()
+    files.sort()
+    for i in 0..std.num.min(files.len(), PEEKS) { s.peeks.push(Peek { path: std.path.join(path, files[i]), image: ui.ImageId.none() }) }
 }
 
 pub fn open(home: str, user: str, year: i64, move fonts: leporello.font.Fonts) -> State needs { std.sys.Fs } {
     let s = State { home: home.clone(), user: user.clone(), year, fonts: move fonts }
     s.set = load_settings(home)
+    s.agents = leporello.connect.found(user)
+    let a = s.set.ship.clone()
+    // The two keys start empty: they are never shown again once saved.
+    for v in ["", s.set.relay.clone(), "", a.firstName, a.lastName, a.addressLine1, a.addressLine2, a.postCode, a.city, a.state, a.country, s.set.ship.email.clone(), s.set.ship.phone.clone()] { let f = ui.TextField {}; f.set(v); s.form.push(move f) }
     s.refresh()
     s
 }
 
 pub fn State.open_project(mut s: State, name: str) needs { std.sys.Fs } {
+    if !s.job.is_empty() && name != s.name { let why = s.t("Wait a moment, an order step is still running.", "Einen Moment, ein Bestellschritt läuft noch."); s.warn(why); return }
     try {
         let p = leporello.store.load(s.home, name)?
         s.made = leporello.ops.product_of(p)?
         s.p = p.clone()
         s.name = name.clone()
         s.page = 0
-        s.picked = 0
+        s.strip = 0
+        s.picked = []
+        s.zoom = 1.0
+        s.pan_x = 0.0
+        s.pan_y = 0.0
+        s.preview = false
+        s.menu = .None
+        s.open = ""
+        s.merge = ""
+        s.tab = .Photos
         s.screen = .Editor
+        s.title.set(p.title)
         s.forget_pictures()
+        s.forget_price()
+        s.choices = []
+        s.choice = 0
+        s.files = []
         s.note = ""
-        s.look_for_problems()
+        s.after_change()
     } catch { leporello.store.Refused { why } => s.warn(why) }
 }
 
 priv fn State.forget_pictures(mut s: State) {
     for t in s.thumbs { s.drop.push(t.image) }
     for t in s.pics { s.drop.push(t.image) }
+    for t in s.sheets { s.drop.push(t.image) }
     s.thumbs = []
     s.pics = []
-    s.big_stamp = 0
+    s.sheets = []
     s.shots = leporello.raster.Shots {}
 }
 
+// ---- Where things are
+
+/// The pages on the stage: both halves of a book's open double page, otherwise one.
+pub fn State.slots(s: State) -> Vec<u64> { spread(s.made.family == .Book, s.p.pages.len(), s.page) }
+
+pub fn spread(book: bool, pages: u64, i: u64) -> Vec<u64> {
+    if !book || i <= 1 || i + 1 >= pages { return [i] }
+    let left = if i % 2 == 0 { i } else { i - 1 }
+    if left + 1 >= pages - 1 { [left] } else { [left, left + 1] }
+}
+
+/// The first page of every double page, for the strip along the bottom.
+pub fn State.spreads(s: State) -> Vec<Vec<u64>> {
+    let out: Vec<Vec<u64>> = []
+    let i: u64 = 0
+    while i < s.p.pages.len() { let x = spread(s.made.family == .Book, s.p.pages.len(), i); i += x.len(); out.push(move x) }
+    out
+}
+
+pub fn State.stage_w(s: State) -> f64 { std.num.max(s.wide.to_f64() - (if s.preview { 0.0 } else { LEFT + RIGHT }), 120.0) }
+pub fn State.stage_h(s: State) -> f64 { std.num.max(s.tall.to_f64() - TOP - (if s.preview { 0.0 } else { BOTTOM }), 120.0) }
+
+/// Points per millimetre on the stage.
+pub fn State.scale(s: State) -> f64 {
+    let n = s.slots().len().to_f64()
+    std.num.min((s.stage_w() - 72.0) / (s.made.w * n), (s.stage_h() - 100.0) / s.made.h) * s.zoom
+}
+
+/// The top left corner of the page in place `slot`, in points on the stage.
+pub fn State.corner_of(s: State, slot: u64) -> (f64, f64) {
+    let k = s.scale()
+    let n = s.slots().len().to_f64()
+    ((s.stage_w() - s.made.w * n * k) / 2.0 + s.pan_x + slot.to_f64() * s.made.w * k, (s.stage_h() - s.made.h * k) / 2.0 + s.pan_y)
+}
+
+/// The page under a point on the stage and the point on it in millimetres. Off the paper, the nearest page counts.
+pub fn State.spot(s: State, x: f64, y: f64) -> (u64, f64, f64) {
+    let all = s.slots()
+    let k = s.scale()
+    let slot: u64 = if all.len() == 2 && x >= s.corner_of(1).0 { 1 } else { 0 }
+    let o = s.corner_of(slot)
+    (all[slot], (x - o.0) / k, (y - o.1) / k)
+}
+
+pub fn State.slot_of(s: State, page: u64) -> u64 { let all = s.slots(); if all.len() == 2 && all[1] == page { 1 } else { 0 } }
+
+// ---- What is picked
+
+pub fn State.items(s: State) -> Vec<leporello.Item> {
+    let out: Vec<leporello.Item> = []
+    if s.page >= s.p.pages.len() { return out }
+    for it in s.p.pages[s.page].items { if s.picked.contains(it.id) { out.push(it.clone()) } }
+    out
+}
+
+/// The picked item, when it is exactly one.
 pub fn State.item(s: State) -> Option<leporello.Item> {
-    if s.page >= s.p.pages.len() { return .None }
-    for it in s.p.pages[s.page].items { if it.id == s.picked { return .Some(it.clone()) } }
-    .None
+    if s.picked.len() != 1 { return .None }
+    let all = s.items()
+    if all.is_empty() { .None } else { .Some(all[0].clone()) }
 }
 
-fn State.pick(mut s: State, id: u64) {
-    if s.picked != id {
-        s.picked = id
-        s.lines = []
-        if s.item() is .Some(it) { if it.kind == .Text { for l in it.text.split("\n") { let f = ui.TextField {}; f.set(l); s.lines.push(move f) } } }
+fn State.pick(mut s: State, ids: Vec<u64>) {
+    s.picked = ids.clone()
+    s.merge = ""
+    s.lines = []
+    if s.item() is .Some(it) { if it.kind == .Text { for l in it.text.split("\n") { let f = ui.TextField {}; f.set(l); s.lines.push(move f) } } }
+    s.fill_nums(99)
+}
+
+priv fn short(v: f64, de: bool) -> str {
+    let n = std.f64.round(v * 10.0).to_i64()
+    let sign = if n < 0 { "-" } else { "" }
+    let a = if n < 0 { 0 - n } else { n }
+    if a % 10 == 0 { "$sign${a / 10}" } else { "$sign${a / 10}${if de { "," } else { "." }}${a % 10}" }
+}
+
+/// Shows the item's numbers in the fields, except the one being typed in.
+priv fn State.fill_nums(mut s: State, typing: u64) {
+    while s.nums.len() < 6 { s.nums.push(ui.TextField {}) }
+    let .Some(it) = s.item() else {
+        if s.picked.is_empty() && s.page < s.p.pages.len() { s.hex.set(s.p.pages[s.page].background.clone()) }
+        return
     }
+    let v = [it.x, it.y, it.w, it.h, it.turn, it.size]
+    for i in 0u64..6 { if i != typing { let t = short(v[i], s.set.lang == "de"); if s.nums[i].value != t { s.nums[i].set(t) } } }
+    if s.hex.value.lower() != it.color { s.hex.set(it.color) }
 }
 
-/// Runs an operation on the open project, the same way an agent would.
-pub fn State.act(mut s: State, tool: str, a: leporello.ops.Args) needs { std.sys.Fs } {
+// ---- Changes, all through the same operations agents use
+
+pub fn State.act(mut s: State, tool: str, a: leporello.ops.Args) needs { std.sys.Fs, std.sys.Clock } { s.many([(tool.clone(), a.clone())], "") }
+
+/// Several operations as one change. Changes with the same `merge` name right after each other undo together.
+pub fn State.many(mut s: State, steps: Vec<(str, leporello.ops.Args)>, merge: str) needs { std.sys.Fs, std.sys.Clock } {
+    if steps.is_empty() { return }
+    let now = std.sys.Clock.wall().ns / 1_000_000
+    let keep = merge.is_empty() || merge != s.merge || now - s.merge_at > 1500
     let none: Vec<leporello.Photo> = []
-    let made: u64 = 0
+    let made: Vec<u64> = []
+    let fonts = s.fonts
     try {
-        let p = leporello.store.change<leporello.store.Refused>(s.home, s.name, { mut p => made = leporello.ops.edit(mut p, tool, a, none)? })?
+        let p = leporello.store.edit<leporello.store.Refused>(s.home, s.name, keep, { mut p => for x in steps { made.push(leporello.ops.edit(mut p, x.0, x.1, none, fonts)?) } })?
         s.p = p.clone()
-        if s.page >= s.p.pages.len() { s.page = s.p.pages.len() - 1 }
+        s.merge = merge.clone()
+        s.merge_at = now
         s.note = ""
-        if tool == "add_item" { s.pick(made) }
-        s.look_for_problems()
+        let first = steps[0].0.clone()
+        if first == "add_item" || first == "duplicate_item" { s.pick(made); s.merge = merge.clone() }
+        s.after_change()
     } catch { leporello.store.Refused { why } => { s.reload(); s.warn(why) } }
+}
+
+priv fn State.after_change(mut s: State) needs { std.sys.Fs } {
+    if s.page >= s.p.pages.len() { s.page = if s.p.pages.is_empty() { 0 } else { s.p.pages.len() - 1 } }
+    s.can_undo = leporello.store.can_undo(s.home, s.name)
+    s.can_redo = leporello.store.can_redo(s.home, s.name)
+    if s.items().len() != s.picked.len() { s.pick([]) }
+    s.look_for_problems()
 }
 
 priv fn State.reload(mut s: State) needs { std.sys.Fs } {
     if (try leporello.store.load(s.home, s.name)) is .Ok(p) {
         s.p = p.clone()
-        if s.page >= s.p.pages.len() { s.page = if s.p.pages.is_empty() { 0 } else { s.p.pages.len() - 1 } }
-        if !s.item().is_some() { s.pick(0) }
-        s.look_for_problems()
+        s.merge = ""
+        let ids = s.picked.clone()
+        s.after_change()
+        if s.picked.len() == ids.len() { s.pick(ids) }
     }
+}
+
+priv fn State.edit_picked(mut s: State, a: leporello.ops.Args, merge: str) needs { std.sys.Fs, std.sys.Clock } {
+    let steps: Vec<(str, leporello.ops.Args)> = []
+    for id in s.picked { let b = a.clone(); b.item = .Some(id); steps.push(("update_item", move b)) }
+    s.many(steps, merge)
+    s.fill_nums(99)
 }
 
 pub fn State.look_for_problems(mut s: State) needs { std.sys.Fs } {
@@ -238,13 +491,8 @@ pub fn State.look_for_problems(mut s: State) needs { std.sys.Fs } {
             else { if de { "Seitenzahl nicht möglich" } else { "this number of pages isn't possible" } }
         let where = if i.page == 0 { "" } else if de { "Seite ${i.page}: " } else { "Page ${i.page}: " }
         let line = "$where$what"
-        if !s.issues.contains(line) { s.issues.push(line) }
+        if !s.issues.any({ q => q.line == line }) { s.issues.push(Problem { page: i.page, item: i.item, line }) }
     }
-}
-
-priv fn State.edit_item(mut s: State, move a: leporello.ops.Args) needs { std.sys.Fs } {
-    a.item = .Some(s.picked)
-    s.act("update_item", a)
 }
 
 /// Topmost item under a point, in millimetres.
@@ -261,63 +509,161 @@ pub fn hit(page: leporello.Page, x: f64, y: f64) -> u64 {
     found
 }
 
-/// Corner handles in the order top left, top right, bottom right, bottom left.
-pub fn corner(it: leporello.Item, n: u64) -> (f64, f64) {
-    (if n == 1 || n == 2 { it.x + it.w } else { it.x }, if n >= 2 { it.y + it.h } else { it.y })
+/// Handle positions around an item before it is turned: four corners, then top, right, bottom, left.
+pub fn handle(it: leporello.Item, n: u64) -> (f64, f64) {
+    let fx: [f64; 8] = [0.0, 1.0, 1.0, 0.0, 0.5, 1.0, 0.5, 0.0]
+    let fy: [f64; 8] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.5, 1.0, 0.5]
+    (it.x + it.w * fx[n], it.y + it.h * fy[n])
 }
 
-priv fn State.press(mut s: State, x: f64, y: f64, clicks: u32) {
+/// Turns a point around the item's middle.
+pub fn turned(it: leporello.Item, x: f64, y: f64, deg: f64) -> (f64, f64) {
+    let r = deg * 3.141592653589793 / 180.0
+    let cx = it.x + it.w / 2.0
+    let cy = it.y + it.h / 2.0
+    (cx + (x - cx) * std.f64.cos(r) - (y - cy) * std.f64.sin(r), cy + (x - cx) * std.f64.sin(r) + (y - cy) * std.f64.cos(r))
+}
+
+/// How far the turning handle stands off the item, in points.
+pub const STALK: f64 = 26.0
+
+priv fn State.press(mut s: State, x: f64, y: f64, clicks: u32, shift: bool, right: bool, middle: bool) {
     s.from_x = x
     s.from_y = y
+    s.at_x = x
+    s.at_y = y
     s.moved = false
+    s.open = ""
+    let menu_was = s.menu.is_some()
+    s.menu = .None
+    if s.preview { return }
+    if middle { s.grab = .Hand; return }
+    let k = s.scale()
+    let at = s.spot(x, y)
     if s.item() is .Some(it) {
-        // Handles work a little outside the frame too. The reach follows the page's size on screen.
-        let reach = s.made.w * 0.022
-        for n in 0u64..4 {
-            let c = corner(it, n)
-            if std.f64.abs(c.0 - x) < reach && std.f64.abs(c.1 - y) < reach { s.grab = .Resize { corner: n }; s.start = .Some(it.clone()); return }
+        let o = s.corner_of(s.slot_of(s.page))
+        let mx = (x - o.0) / k
+        let my = (y - o.1) / k
+        let reach = 9.0 / k
+        if !right && clicks < 2 {
+            let r = turned(it, it.x + it.w / 2.0, it.y - STALK / k, it.turn)
+            if std.f64.abs(r.0 - mx) < reach && std.f64.abs(r.1 - my) < reach { s.grab = .Rotate; s.start = [it.clone()]; return }
+            for n in 0u64..8 {
+                let c0 = handle(it, n)
+                let c = turned(it, c0.0, c0.1, it.turn)
+                if std.f64.abs(c.0 - mx) < reach && std.f64.abs(c.1 - my) < reach { s.grab = .Resize { handle: n }; s.start = [it.clone()]; return }
+            }
         }
     }
-    let id = hit(s.p.pages[s.page], x, y)
-    s.pick(id)
-    if s.item() is .Some(it) {
-        s.start = .Some(it.clone())
-        s.grab = if clicks >= 2 && it.kind == .Photo { .Pan } else { .Move }
-    } else { s.grab = .None }
+    let id = hit(s.p.pages[at.0], at.1, at.2)
+    if at.0 != s.page { s.page = at.0; if id == 0 || !shift { s.pick([]) } }
+    if id == 0 {
+        if !shift && !menu_was { s.pick([]) }
+        s.grab = if right { .None } else { .Box }
+        if right { s.menu = .Some((x, y)) }
+        return
+    }
+    if shift && !right {
+        let ids = s.picked.clone()
+        if ids.contains(id) { ids.retain({ v => v != id }) } else { ids.push(id) }
+        s.pick(ids)
+    } else if !s.picked.contains(id) || clicks >= 2 { s.pick([id]) }
+    if right { s.menu = .Some((x, y)); return }
+    s.start = s.items()
+    s.grab = .Move
+    if clicks >= 2 { if s.item() is .Some(it) { if it.kind == .Photo && it.photo != 0 { s.grab = .Crop } } }
 }
 
-/// Snaps an edge to the page's edges, middle and margins.
-priv fn snap(v: f64, len: f64, page: f64, bleed: f64, margin: f64) -> f64 {
-    let near = page * 0.012
-    for t in [0.0 - bleed, margin, page - margin - len, page + bleed - len, (page - len) / 2.0] { if std.f64.abs(v - t) < near { return t } }
-    v
+/// The closest of the lines an edge or middle can snap to. Returns the shift and the line.
+priv fn snap(edges: [f64; 3], lines: Vec<f64>, near: f64) -> (f64, Option<f64>) {
+    let best = near
+    let shift: f64 = 0.0
+    let line: Option<f64> = .None
+    for e in edges { for l in lines { let d = l - e; if std.f64.abs(d) < best { best = std.f64.abs(d); shift = d; line = .Some(l) } } }
+    (shift, line)
 }
 
-priv fn State.drag(mut s: State, x: f64, y: f64) {
-    let .Some(was) = s.start.clone() else { return }
-    let dx = x - s.from_x
-    let dy = y - s.from_y
-    if !s.moved && std.f64.abs(dx) + std.f64.abs(dy) < s.made.w * 0.004 { return }
+priv fn State.lines_for(s: State, across: bool) -> Vec<f64> {
+    let m = leporello.layout.inside(s.made).x
+    let len = if across { s.made.w } else { s.made.h }
+    let out: Vec<f64> = [0.0 - s.made.bleed, 0.0, m, len / 2.0, len - m, len, len + s.made.bleed]
+    for it in s.p.pages[s.page].items {
+        if s.picked.contains(it.id) || it.turn != 0.0 { continue }
+        let a = if across { it.x } else { it.y }
+        let b = if across { it.w } else { it.h }
+        out.push(a); out.push(a + b / 2.0); out.push(a + b)
+    }
+    out
+}
+
+priv fn State.drag(mut s: State, x: f64, y: f64, shift: bool) {
+    let k = s.scale()
+    if !s.moved && std.f64.abs(x - s.from_x) + std.f64.abs(y - s.from_y) < 4.0 { return }
     s.moved = true
+    if s.grab == .Hand { s.pan_x += x - s.at_x; s.pan_y += y - s.at_y }
+    s.at_x = x
+    s.at_y = y
+    s.snap_x = .None
+    s.snap_y = .None
+    if s.grab == .None || s.grab == .Hand || s.grab == .Box || s.start.is_empty() { return }
+    let dx = (x - s.from_x) / k
+    let dy = (y - s.from_y) / k
+    let near = 6.0 / k
+    let was = s.start[0].clone()
     let it = was.clone()
-    let margin = leporello.layout.inside(s.made).x
-    let b = s.made.bleed
     match s.grab {
         .Move => {
-            it.x = snap(was.x + dx, was.w, s.made.w, b, margin)
-            it.y = snap(was.y + dy, was.h, s.made.h, b, margin)
+            let l: f64 = 1.0e9
+            let t: f64 = 1.0e9
+            let r: f64 = -1.0e9
+            let b: f64 = -1.0e9
+            for w in s.start { l = std.num.min(l, w.x); t = std.num.min(t, w.y); r = std.num.max(r, w.x + w.w); b = std.num.max(b, w.y + w.h) }
+            let sx = snap([l + dx, (l + r) / 2.0 + dx, r + dx], s.lines_for(true), near)
+            let sy = snap([t + dy, (t + b) / 2.0 + dy, b + dy], s.lines_for(false), near)
+            s.snap_x = sx.1
+            s.snap_y = sy.1
+            let all = s.start.clone()
+            for w in all { let n = w.clone(); n.x = w.x + dx + sx.0; n.y = w.y + dy + sy.0; s.show(n) }
+            return
         }
-        .Resize { corner } => {
-            let left = corner == 0 || corner == 3
-            let top = corner < 2
-            let w = std.num.max(if left { was.w - dx } else { was.w + dx }, 8.0)
-            let h = std.num.max(if top { was.h - dy } else { was.h + dy }, 5.0)
+        .Resize { handle: n } => {
+            let r = (0.0 - was.turn) * 3.141592653589793 / 180.0
+            let lx = dx * std.f64.cos(r) - dy * std.f64.sin(r)
+            let ly = dx * std.f64.sin(r) + dy * std.f64.cos(r)
+            let left = n == 0 || n == 3 || n == 7
+            let right = n == 1 || n == 2 || n == 5
+            let top = n == 0 || n == 1 || n == 4
+            let bottom = n == 2 || n == 3 || n == 6
+            if was.turn == 0.0 {
+                // Only the edge being pulled snaps.
+                if left || right { let e = (if left { was.x } else { was.x + was.w }) + lx; let q = snap([e, e, e], s.lines_for(true), near); lx += q.0; s.snap_x = q.1 }
+                if top || bottom { let e = (if top { was.y } else { was.y + was.h }) + ly; let q = snap([e, e, e], s.lines_for(false), near); ly += q.0; s.snap_y = q.1 }
+            }
+            let w = std.num.max(if left { was.w - lx } else if right { was.w + lx } else { was.w }, 3.0)
+            let h = std.num.max(if top { was.h - ly } else if bottom { was.h + ly } else { was.h }, 3.0)
+            if shift && n < 4 { let g = std.num.max(w / was.w, h / was.h); w = was.w * g; h = was.h * g }
+            // The opposite side stays where it is, also when the item is turned.
+            let mx = if left { (was.w - w) / 2.0 } else if right { (w - was.w) / 2.0 } else { 0.0 }
+            let my = if top { (was.h - h) / 2.0 } else if bottom { (h - was.h) / 2.0 } else { 0.0 }
+            let q = 0.0 - r
+            let cx = was.x + was.w / 2.0 + mx * std.f64.cos(q) - my * std.f64.sin(q)
+            let cy = was.y + was.h / 2.0 + mx * std.f64.sin(q) + my * std.f64.cos(q)
             it.w = w
             it.h = h
-            if left { it.x = was.x + was.w - w }
-            if top { it.y = was.y + was.h - h }
+            it.x = cx - w / 2.0
+            it.y = cy - h / 2.0
         }
-        .Pan => {
+        .Rotate => {
+            let o = s.corner_of(s.slot_of(s.page))
+            let mx = (x - o.0) / k - (was.x + was.w / 2.0)
+            let my = (y - o.1) / k - (was.y + was.h / 2.0)
+            let deg = std.f64.atan2(mx, 0.0 - my) * 180.0 / 3.141592653589793
+            let step = if shift { 15.0 } else { 90.0 }
+            let near_step = std.f64.round(deg / step) * step
+            if shift || std.f64.abs(deg - near_step) < 3.0 { deg = near_step }
+            it.turn = if deg < 0.0 { deg + 360.0 } else if deg >= 360.0 { deg - 360.0 } else { deg }
+        }
+        .Crop => {
             if s.p.photo_index(was.photo) is .Some(i) {
                 let ph = s.p.photos[i]
                 let c = leporello.scene.crop(ph.w.to_f64(), ph.h.to_f64(), was.w, was.h, was.zoom, was.focus_x, was.focus_y)
@@ -327,29 +673,175 @@ priv fn State.drag(mut s: State, x: f64, y: f64) {
                 if v < 0.999 { it.focus_y = std.num.clamp(was.focus_y - dy / was.h * v / (1.0 - v), 0.0, 1.0) }
             }
         }
-        .None => return
+        _ => return
     }
+    s.show(it)
+    s.fill_nums(99)
+}
+
+/// Shows a change on screen without saving it yet.
+priv fn State.show(mut s: State, it: leporello.Item) {
     for i in 0..s.p.pages[s.page].items.len() { if s.p.pages[s.page].items[i].id == it.id { s.p.pages[s.page].items[i] = it.clone() } }
 }
 
-priv fn State.release(mut s: State) needs { std.sys.Fs } {
+priv fn State.release(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let had = s.grab
+    let moved = s.moved
     s.grab = .None
-    s.start = .None
-    if !s.moved || had == .None { return }
     s.moved = false
-    if s.item() is .Some(it) {
-        s.edit_item(leporello.ops.Args { x: .Some(it.x), y: .Some(it.y), w: .Some(it.w), h: .Some(it.h), focus_x: .Some(it.focus_x), focus_y: .Some(it.focus_y) })
+    s.snap_x = .None
+    s.snap_y = .None
+    if had == .Box && moved {
+        let a = s.spot(s.from_x, s.from_y)
+        let o = s.corner_of(s.slot_of(a.0))
+        let k = s.scale()
+        let bx = (s.at_x - o.0) / k
+        let by = (s.at_y - o.1) / k
+        let ids: Vec<u64> = []
+        for it in s.p.pages[s.page].items {
+            if it.x < std.num.max(a.1, bx) && it.x + it.w > std.num.min(a.1, bx) && it.y < std.num.max(a.2, by) && it.y + it.h > std.num.min(a.2, by) { ids.push(it.id) }
+        }
+        s.pick(ids)
+        return
+    }
+    s.start = []
+    if !moved || had == .None || had == .Hand || had == .Box { return }
+    let steps: Vec<(str, leporello.ops.Args)> = []
+    let all = s.items()
+    // Dropped mostly on the neighbouring page: it moves there.
+    let slots = s.slots()
+    let to: Option<u64> = .None
+    let shift: f64 = 0.0
+    if had == .Move && slots.len() == 2 && !all.is_empty() {
+        let mid = all[0].x + all[0].w / 2.0
+        if s.page == slots[0] && mid > s.made.w { to = .Some(slots[1]); shift = 0.0 - s.made.w }
+        if s.page == slots[1] && mid < 0.0 { to = .Some(slots[0]); shift = s.made.w }
+    }
+    for it in all {
+        let a = leporello.ops.Args { item: .Some(it.id), x: .Some(it.x + shift), y: .Some(it.y), w: .Some(it.w), h: .Some(it.h), turn: .Some(it.turn), focus_x: .Some(it.focus_x), focus_y: .Some(it.focus_y) }
+        if to is .Some(n) { a.to = .Some(n + 1) }
+        steps.push(("update_item", move a))
+    }
+    let ids = s.picked.clone()
+    if to is .Some(n) { s.page = n }
+    s.many(steps, "")
+    s.pick(ids)
+}
+
+/// Zooms so that the point under the mouse stays put.
+priv fn State.closer(mut s: State, by: f64, x: f64, y: f64) {
+    let before = s.zoom
+    s.zoom = std.num.clamp(s.zoom * by, 0.25, 12.0)
+    if (before < 1.0 && s.zoom > 1.0) || (before > 1.0 && s.zoom < 1.0) { s.zoom = 1.0 }
+    let f = s.zoom / before
+    let mx = x - s.stage_w() / 2.0
+    let my = y - s.stage_h() / 2.0
+    s.pan_x = mx - (mx - s.pan_x) * f
+    s.pan_y = my - (my - s.pan_y) * f
+    if s.zoom == 1.0 { s.pan_x = 0.0; s.pan_y = 0.0 }
+}
+
+/// Ctrl zooms where the pointer is. Without it, a zoomed page pans and a whole one turns:
+/// one wheel notch or a short swipe a page.
+priv fn State.wheel(mut s: State, x: f64, y: f64, dx: f64, dy: f64, zoom: bool, fine: bool) {
+    if zoom {
+        s.closer(std.num.clamp(1.0 - dy * (if fine { 0.01 } else { 0.005 }), 0.8, 1.25), x, y)
+    } else if s.zoom > 1.0 {
+        s.pan_x -= dx
+        s.pan_y -= dy
+    } else {
+        let by = if std.f64.abs(dx) > std.f64.abs(dy) { dx } else { dy }
+        if s.turning * by < 0.0 { s.turning = 0.0 }
+        s.turning += by
+        if std.f64.abs(s.turning) >= (if fine { 120.0 } else { 20.0 }) { s.turning = 0.0; s.turn_page(by > 0.0) }
     }
 }
 
-priv fn cycle(now: str, step: i64) -> str {
-    // One more than the states: no holidays at all.
-    let n: i64 = 17
-    let at: i64 = 0
-    for i in 0u64..16 { if leporello.dates.STATES[i] == now { at = i.to_i64() + 1 } }
-    let next = (at + step + n) % n
-    if next == 0 { "" } else { leporello.dates.STATES[(next - 1).to_u64()].clone() }
+/// Lines items up with each other, or a single one with the page.
+priv fn State.line_up(mut s: State, how: str) needs { std.sys.Fs, std.sys.Clock } {
+    let all = s.items()
+    if all.is_empty() { return }
+    let m = leporello.layout.inside(s.made).x
+    let l = m
+    let t = m
+    let r = s.made.w - m
+    let b = s.made.h - m
+    if all.len() > 1 {
+        l = 1.0e9; t = 1.0e9; r = -1.0e9; b = -1.0e9
+        for w in all { l = std.num.min(l, w.x); t = std.num.min(t, w.y); r = std.num.max(r, w.x + w.w); b = std.num.max(b, w.y + w.h) }
+    }
+    let steps: Vec<(str, leporello.ops.Args)> = []
+    if how == "spread" {
+        // The same distance between items, in the direction they already run.
+        if all.len() < 3 { return }
+        let across = r - l > b - t
+        all.sort_by_key({ w => ((if across { w.x } else { w.y }) * 100.0).to_i64() })
+        let used: f64 = 0.0
+        for w in all { used += if across { w.w } else { w.h } }
+        let gap = ((if across { r - l } else { b - t }) - used) / (all.len() - 1).to_f64()
+        let at = if across { l } else { t }
+        for w in all {
+            steps.push(("update_item", if across { leporello.ops.Args { item: .Some(w.id), x: .Some(at) } } else { leporello.ops.Args { item: .Some(w.id), y: .Some(at) } }))
+            at += (if across { w.w } else { w.h }) + gap
+        }
+    } else {
+        for w in all {
+            let a = leporello.ops.Args { item: .Some(w.id) }
+            if how == "left" { a.x = .Some(l) } else if how == "center" { a.x = .Some((l + r - w.w) / 2.0) } else if how == "right" { a.x = .Some(r - w.w) }
+            else if how == "top" { a.y = .Some(t) } else if how == "middle" { a.y = .Some((t + b - w.h) / 2.0) } else { a.y = .Some(b - w.h) }
+            steps.push(("update_item", move a))
+        }
+    }
+    s.many(steps, "")
+    s.fill_nums(99)
+}
+
+/// The photos an arrangement of `n` frames would use: those on the page first, then unused ones.
+pub fn State.photos_for(s: State, n: u64) -> Vec<u64> {
+    let ids: Vec<u64> = []
+    for it in s.p.pages[s.page].items { if it.kind == .Photo && it.photo != 0 && ids.len() < n { ids.push(it.photo) } }
+    for ph in s.p.photos { if ids.len() < n && !s.used(ph.id) { ids.push(ph.id) } }
+    while ids.len() < n { ids.push(0) }
+    ids
+}
+
+pub fn State.frames(s: State) -> u64 {
+    let n: u64 = 0
+    if s.page < s.p.pages.len() { for it in s.p.pages[s.page].items { if it.kind == .Photo { n += 1 } } }
+    std.num.min(n, 9)
+}
+
+pub fn State.used(s: State, id: u64) -> bool {
+    for page in s.p.pages { for it in page.items { if it.kind == .Photo && it.photo == id { return true } } }
+    false
+}
+
+priv fn State.arrange(mut s: State, ids: Vec<u64>, layout: u64) needs { std.sys.Fs, std.sys.Clock } {
+    s.pick([])
+    s.act("arrange_page", leporello.ops.Args { page: .Some(s.page + 1), photos: ids.clone(), layout: .Some(layout), full: .Some(s.full), gap: .Some(s.gap) })
+}
+
+/// Puts a photo from the tray where it was dropped; a click uses the picked frame.
+priv fn State.put_photo(mut s: State, id: u64, at: Option<(f64, f64)>) needs { std.sys.Fs, std.sys.Clock } {
+    let fresh = leporello.ops.Args { photo: .Some(id), zoom: .Some(1.0), focus_x: .Some(0.5), focus_y: .Some(0.5) }
+    if at is .Some(q) {
+        if q.0 < LEFT || q.0 > LEFT + s.stage_w() || q.1 < TOP || q.1 > TOP + s.stage_h() { return }
+        let spot = s.spot(q.0 - LEFT, q.1 - TOP)
+        s.page = spot.0
+        let under = hit(s.p.pages[s.page], spot.1, spot.2)
+        for it in s.p.pages[s.page].items { if it.id == under && it.kind == .Photo { s.pick([under]); s.edit_picked(fresh, ""); return } }
+        let shape: f64 = 1.5
+        if s.p.photo_index(id) is .Some(i) { shape = s.p.photos[i].w.to_f64() / std.num.max(s.p.photos[i].h, 1).to_f64() }
+        let w = std.num.min(s.made.w * 0.45, s.made.h * 0.45 * shape)
+        s.pick([])
+        s.act("add_item", leporello.ops.Args { page: .Some(s.page + 1), kind: .Some("photo"), photo: .Some(id), x: .Some(spot.1 - w / 2.0), y: .Some(spot.2 - w / shape / 2.0), w: .Some(w), h: .Some(w / shape) })
+        return
+    }
+    if s.item() is .Some(it) { if it.kind == .Photo { s.edit_picked(fresh, ""); return } }
+    let ids: Vec<u64> = []
+    for it in s.p.pages[s.page].items { if it.kind == .Photo && it.photo != 0 { ids.push(it.photo) } }
+    ids.push(id)
+    s.arrange(ids, 0)
 }
 
 pub fn state_name(code: str, lang: str) -> str {
@@ -379,10 +871,17 @@ priv fn State.create(mut s: State) needs { std.sys.Fs } {
 @derive(std.Json)
 struct Made { project: str = "" }
 
+/// What the right-click menu offers, as (name, English, German).
+pub const MENU: [(str, str, str); 9] = [
+    ("copy", "Copy", "Kopieren"), ("paste", "Paste", "Einfügen"), ("duplicate", "Duplicate", "Duplizieren"), ("front", "Bring to front", "Ganz nach vorn"), ("forward", "One step forward", "Eins nach vorn"),
+    ("backward", "One step back", "Eins nach hinten"), ("back", "Send to back", "Ganz nach hinten"), ("all", "Select everything", "Alles auswählen"), ("delete", "Delete", "Löschen"),
+]
+
 /// Everything the user can do.
-pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env } {
+pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
     match move msg {
         .Tick => {
+            s.listen()
             // An agent may have changed the open project.
             if s.screen == .Editor && s.grab == .None {
                 if (try leporello.store.load(s.home, s.name)) is .Ok(p) { if p.rev != s.p.rev { s.reload(); s.say("Changed by an agent. Undo takes it back.", "Von einem Agenten geändert. Rückgängig macht es ungeschehen.") } }
@@ -391,13 +890,34 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
         .Go { to } => {
             s.note = ""
             s.adding = false
+            s.open = ""
+            s.preview = false
             s.screen = to
             if to == .Home { s.refresh() }
-            if to == .New { s.source = ""; if s.folder.is_empty() { s.start_folder() } }
-            if to == .Order { s.look_for_problems(); s.files = [] }
+            if to == .Order { s.refresh(); if !s.made.cewe && s.press == 0 { s.press = 1 }; s.look_for_problems(); s.files = []; if s.p.rev != s.quote_rev { s.forget_price() }; s.find_papers() }
+            s.keep_settings()
         }
+        .Toggle { what } => s.open = if s.open == what { "" } else { what.clone() }
+        .Shelf { index } => s.shelf = index
         .PickProduct { index } => { s.product = index; s.adding = false; s.screen = .New; s.source = ""; s.note = ""; s.title.set(""); if s.folder.is_empty() { s.start_folder() } }
         .Open { index } => { if index < s.recent.len() { let n = s.recent[index].name.clone(); s.open_project(n) } }
+        .AskRemove { index } => { s.doomed = index; s.open = "remove" }
+        .Remove => {
+            s.open = ""
+            if s.doomed < s.recent.len() {
+                let n = s.recent[s.doomed].name.clone()
+                try { leporello.store.remove(s.home, n)?; s.refresh() } catch { leporello.store.Refused { why } => s.warn(why) }
+            }
+        }
+        .ImportCewe { path } => {
+            try {
+                let done = leporello.ops.run(s.home, "import_cewe", std.json.encode(leporello.ops.Args { path: .Some(path.clone()) }), s.fonts, s.year)?
+                let r = std.json.decode<Made>(done.json) ?? Made {}
+                s.refresh()
+                s.open_project(r.project)
+                s.say("Opened. CEWE's own backgrounds and decorations aren't included.", "Geöffnet. CEWEs eigene Hintergründe und Verzierungen fehlen.")
+            } catch { leporello.store.Refused { why } => s.warn(why) }
+        }
         .Browse { path } => s.browse(path)
         .TakeFolder => {
             if s.adding {
@@ -406,46 +926,138 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
                     leporello.ops.run(s.home, "add_photos", std.json.encode(a), s.fonts, s.year)?
                     s.adding = false
                     s.screen = .Editor
+                    s.tab = .Photos
                     s.reload()
                 } catch { leporello.store.Refused { why } => s.warn(why) }
             } else { s.source = s.folder.clone() }
         }
         .Create => s.create()
-        .Title { change } => { let _ = s.title.apply_change(change) }
-        .NextState { step } => s.land = cycle(s.land, step)
-        .NextMonth { step } => { let ym = leporello.dates.month_after(s.year, s.month, step); s.year = ym.0; s.month = ym.1 }
-        .ShowPage { index } => { if index < s.p.pages.len() { s.page = index; s.pick(0); s.layout = 0 } }
-        .Press { x, y, clicks } => s.press(x, y, clicks)
-        .Drag { x, y } => s.drag(x, y)
+        .Title { change } => {
+            let before = s.title.value.clone()
+            let _ = s.title.apply_change(change)
+            if s.screen == .Editor && s.title.value != before { let t = s.title.value.clone(); s.many([("update_project", leporello.ops.Args { title: .Some(t) })], "title") }
+        }
+        .Land { index } => {
+            s.open = ""
+            let code = if index == 0 || index > 16 { "" } else { leporello.dates.STATES[index - 1].clone() }
+            if s.screen == .Editor { s.act("update_project", leporello.ops.Args { state: .Some(code) }) } else { s.land = code }
+        }
+        .Month { index } => { s.open = ""; if s.screen == .Editor { s.act("update_project", leporello.ops.Args { month: .Some(index.to_i64() + 1) }) } else { s.month = index.to_i64() + 1 } }
+        .Year { step } => { if s.screen == .Editor { let y = s.p.year + step; s.act("update_project", leporello.ops.Args { year: .Some(y) }) } else { s.year += step } }
+        .CalendarLang { lang } => s.act("update_project", leporello.ops.Args { lang: .Some(lang.clone()) })
+        .Tab { to } => { s.tab = to; s.open = "" }
+        .ShowPage { index } => { if index < s.p.pages.len() { if !s.slots().contains(index) { s.pan_x = 0.0; s.pan_y = 0.0; s.zoom = 1.0 }; s.page = index; s.pick([]); s.menu = .None; s.strip = 0 } }
+        .Strip { step } => s.strip += step
+        .Press { x, y, clicks, shift, right, middle } => {
+            s.press(x, y, clicks, shift, right, middle)
+            if clicks == 2 && !right { s.type_over(mut cmds) }
+        }
+        .Drag { x, y, shift } => s.drag(x, y, shift)
         .Release => s.release()
-        .Zoom { by } => { if s.item() is .Some(it) { if it.kind == .Photo { s.edit_item(leporello.ops.Args { zoom: .Some(std.num.clamp(it.zoom * by, 1.0, 10.0)) }) } } }
-        .Nudge { dx, dy } => { if s.item() is .Some(it) { s.edit_item(leporello.ops.Args { x: .Some(it.x + dx), y: .Some(it.y + dy) }) } }
-        .Escape => s.pick(0)
-        .Delete => { if s.picked != 0 { let id = s.picked; s.pick(0); s.act("remove_item", leporello.ops.Args { item: .Some(id) }) } }
-        .Undo => {
-            try { s.p = leporello.store.undo(s.home, s.name)?; s.reload(); let id = s.picked; s.picked = 0; s.pick(id); s.note = "" } catch { leporello.store.Refused { .. } => s.say("Nothing left to undo.", "Nichts mehr rückgängig zu machen.") }
+        .Wheel { x, y, dx, dy, zoom, fine } => s.wheel(x, y, dx, dy, zoom, fine)
+        .Lift { id, x, y } => s.ghost = .Some(Ghost { id, x, y, from_x: x, from_y: y })
+        .Carry { x, y } => { if s.ghost is .Some(g) { s.ghost = .Some(Ghost { id: g.id, x, y, from_x: g.from_x, from_y: g.from_y, moved: g.moved || std.f64.abs(x - g.from_x) + std.f64.abs(y - g.from_y) > 6.0 }) } }
+        .Drop => { if s.ghost is .Some(g) { s.ghost = .None; s.put_photo(g.id, if g.moved { .Some((g.x, g.y)) } else { .None }) } }
+        .Closer { by } => { let w = s.stage_w() / 2.0; let h = s.stage_h() / 2.0; s.closer(by, w, h) }
+        .Fit => { s.zoom = 1.0; s.pan_x = 0.0; s.pan_y = 0.0 }
+        .Guides => s.guides = !s.guides
+        .Preview => { s.preview = !s.preview; s.pick([]); s.zoom = 1.0; s.pan_x = 0.0; s.pan_y = 0.0; s.menu = .None }
+        .Unused => s.unused = !s.unused
+        .Nudge { dx, dy } => {
+            if s.picked.is_empty() { if dx != 0.0 { s.turn_page(dx > 0.0) }; return }
+            let steps: Vec<(str, leporello.ops.Args)> = []
+            for it in s.items() { steps.push(("update_item", leporello.ops.Args { item: .Some(it.id), x: .Some(it.x + dx), y: .Some(it.y + dy) })) }
+            s.many(steps, "nudge")
+            s.fill_nums(99)
         }
-        .AddText => {
+        .Escape => {
+            if s.grab != .None && s.moved { s.grab = .None; s.moved = false; s.snap_x = .None; s.snap_y = .None; s.reload() }
+            else if s.ghost.is_some() { s.ghost = .None }
+            else if s.menu.is_some() { s.menu = .None }
+            else if !s.open.is_empty() { s.open = "" }
+            else if s.preview { s.preview = false }
+            else if s.screen == .Order || (s.screen == .New && s.adding) { s.screen = .Editor; s.adding = false }
+            else if s.screen == .New || s.screen == .Settings { s.screen = .Home; s.refresh() }
+            else { s.pick([]) }
+        }
+        .Delete => {
+            let steps: Vec<(str, leporello.ops.Args)> = []
+            for id in s.picked { steps.push(("remove_item", leporello.ops.Args { item: .Some(id) })) }
+            s.pick([])
+            s.many(steps, "")
+        }
+        .Undo => { try { s.p = leporello.store.undo(s.home, s.name)?; s.reload(); s.note = "" } catch { leporello.store.Refused { .. } => s.say("Nothing left to undo.", "Nichts mehr rückgängig zu machen.") } }
+        .Redo => { try { s.p = leporello.store.redo(s.home, s.name)?; s.reload(); s.note = "" } catch { leporello.store.Refused { .. } => s.say("Nothing to redo.", "Nichts zu wiederholen.") } }
+        .Duplicate => {
+            let steps: Vec<(str, leporello.ops.Args)> = []
+            for id in s.picked { steps.push(("duplicate_item", leporello.ops.Args { item: .Some(id) })) }
+            s.many(steps, "")
+        }
+        .Copy => { if !s.picked.is_empty() { s.clip = s.items() } }
+        .Paste => s.paste()
+        .All => { let ids: Vec<u64> = []; for it in s.p.pages[s.page].items { ids.push(it.id) }; s.pick(ids) }
+        .Order { to } => {
+            let steps: Vec<(str, leporello.ops.Args)> = []
+            for id in s.picked { steps.push(("order_item", leporello.ops.Args { item: .Some(id), order: .Some(to.clone()) })) }
+            s.many(steps, "")
+        }
+        .Line_up { how } => s.line_up(how)
+        .Menu { index } => {
+            s.menu = .None
+            if index >= MENU.len() { return }
+            let what = MENU[index].0.clone()
+            if what == "copy" { if !s.picked.is_empty() { s.clip = s.items() } } else if what == "paste" { s.paste() } else if what == "duplicate" { update(mut s, .Duplicate, mut cmds) }
+            else if what == "all" { update(mut s, .All, mut cmds) } else if what == "delete" { update(mut s, .Delete, mut cmds) } else { update(mut s, .Order(what), mut cmds) }
+        }
+        .Num { index, change } => {
+            if index >= s.nums.len() { return }
+            let before = s.nums[index].value.clone()
+            let _ = s.nums[index].apply_change(change)
+            if s.nums[index].value == before { return }
+            let v: Option<f64> = (try std.num.parse_f64(s.nums[index].value.trim().replace(",", "."))).ok()
+            let .Some(n) = v else { return }
+            let a = leporello.ops.Args {}
+            if index == 0 { a.x = .Some(n) } else if index == 1 { a.y = .Some(n) } else if index == 2 { if n < 1.0 { return }; a.w = .Some(n) } else if index == 3 { if n < 1.0 { return }; a.h = .Some(n) } else if index == 4 { a.turn = .Some(std.num.clamp(n, -360.0, 360.0)) } else { if n < 4.0 || n > 400.0 { return }; a.size = .Some(n) }
+            let b = a.clone()
+            b.item = .Some(if s.picked.is_empty() { 0 } else { s.picked[0] })
+            s.many([("update_item", move b)], "num$index")
+            s.fill_nums(index)
+        }
+        .Hex { change } => {
+            let _ = s.hex.apply_change(change)
+            let v = s.hex.value.trim().lower()
+            if !leporello.scene.is_color(v) { return }
+            if s.picked.is_empty() { s.many([("set_background", leporello.ops.Args { page: .Some(s.page + 1), background: .Some(v) })], "paper") } else { s.edit_picked(leporello.ops.Args { color: .Some(v) }, "ink") }
+        }
+        .Crop { zoom } => s.edit_picked(leporello.ops.Args { zoom: .Some(std.num.clamp(zoom, 1.0, 10.0)) }, "crop")
+        .Edge { mm } => s.edit_picked(leporello.ops.Args { border: .Some(mm) }, "edge")
+        .EdgeInk { color } => s.edit_picked(leporello.ops.Args { border_color: .Some(color.clone()) }, "")
+        .Bold => { let all = s.items(); if !all.is_empty() { s.edit_picked(leporello.ops.Args { bold: .Some(!all[0].bold) }, "") } }
+        .Font { index } => { s.open = ""; if index < leporello.font.FAMILIES.len() { s.edit_picked(leporello.ops.Args { font: .Some(leporello.font.FAMILIES[index].clone()) }, "") } }
+        .Side { to } => s.edit_picked(leporello.ops.Args { align: .Some(match to { .Left => "left", .Center => "center", .Right => "right" }) }, "")
+        .Ink { color } => s.edit_picked(leporello.ops.Args { color: .Some(color.clone()) }, "")
+        .Paper { color } => { s.hex.set(color); s.act("set_background", leporello.ops.Args { page: .Some(s.page + 1), background: .Some(color.clone()) }) }
+        .PaperAll => { let now = s.p.pages[s.page].background.clone(); s.act("set_background", leporello.ops.Args { page: .Some(s.page + 1), background: .Some(now), all: .Some(true) }) }
+        .AddText { style } => {
+            let sizes: [f64; 5] = [34.0, 20.0, 12.0, 9.0, 26.0]
+            let fonts = ["elegant", "modern", "sans", "sans", "handwriting"]
+            let i = std.num.min(style, 4)
             let words = s.t("Your text", "Dein Text")
-            s.act("add_item", leporello.ops.Args { page: .Some(s.page + 1), kind: .Some("text"), text: .Some(words), font: .Some("serif"), align: .Some("center") })
+            s.act("add_item", leporello.ops.Args { page: .Some(s.page + 1), kind: .Some("text"), text: .Some(words), font: .Some(fonts[i].clone()), size: .Some(sizes[i]), align: .Some("center"), y: .Some(s.made.h * 0.42) })
+            s.type_over(mut cmds)
         }
+        .AddShape { line } => {
+            let a = leporello.ops.Args { page: .Some(s.page + 1), kind: .Some("shape") }
+            if line { a.h = .Some(1.0); a.color = .Some("#1f1f1f"); a.y = .Some(s.made.h / 2.0) }
+            s.act("add_item", a)
+        }
+        .AddMonth { year } => s.act("add_item", leporello.ops.Args { page: .Some(s.page + 1), kind: .Some(if year { "year" } else { "month" }), year: .Some(if s.p.year == 0 { s.year } else { s.p.year }), month: .Some(std.num.max(s.p.month, 1)) })
         .AddFrame => s.act("add_item", leporello.ops.Args { page: .Some(s.page + 1), kind: .Some("photo") })
-        .UsePhoto { id } => {
-            if s.item() is .Some(it) { if it.kind == .Photo { s.edit_item(leporello.ops.Args { photo: .Some(id), zoom: .Some(1.0), focus_x: .Some(0.5), focus_y: .Some(0.5) }); return } }
-            let ids: Vec<u64> = []
-            for it in s.p.pages[s.page].items { if it.kind == .Photo && it.photo != 0 { ids.push(it.photo) } }
-            ids.push(id)
-            s.layout = 0
-            s.act("arrange_page", leporello.ops.Args { page: .Some(s.page + 1), photos: move ids })
-        }
-        .NextLayout => { s.pick(0); s.layout += 1; s.act("arrange_page", leporello.ops.Args { page: .Some(s.page + 1), layout: .Some(s.layout) }) }
-        .Turn => { if s.item() is .Some(it) { s.edit_item(leporello.ops.Args { turn: .Some(if it.turn >= 270.0 { 0.0 } else { it.turn + 90.0 }) }) } }
-        .Size { by } => { if s.item() is .Some(it) { s.edit_item(leporello.ops.Args { size: .Some(std.num.clamp(it.size + by, 6.0, 200.0)) }) } }
-        .Bold => { if s.item() is .Some(it) { s.edit_item(leporello.ops.Args { bold: .Some(!it.bold) }) } }
-        .Serif => { if s.item() is .Some(it) { s.edit_item(leporello.ops.Args { font: .Some(if it.font == "serif" { "sans" } else { "serif" }) }) } }
-        .Side { to } => s.edit_item(leporello.ops.Args { align: .Some(match to { .Left => "left", .Center => "center", .Right => "right" }) })
-        .Ink { color } => s.edit_item(leporello.ops.Args { color: .Some(color.clone()) })
-        .Paper { color } => s.act("set_background", leporello.ops.Args { page: .Some(s.page + 1), background: .Some(color.clone()) })
+        .Frames { count } => { let ids = s.photos_for(count); s.arrange(ids, 0) }
+        .Layout { index } => { let ids = s.photos_for(std.num.max(s.frames(), 1)); s.arrange(ids, index) }
+        .Full => { s.full = !s.full; if s.frames() > 0 { let ids = s.photos_for(s.frames()); s.arrange(ids, 0) } }
+        .Gap { mm } => { s.gap = mm; if s.frames() > 1 { let ids = s.photos_for(s.frames()); s.pick([]); s.many([("arrange_page", leporello.ops.Args { page: .Some(s.page + 1), photos: ids, full: .Some(s.full), gap: .Some(mm) })], "gap") } }
+        .Turn => { if s.item() is .Some(it) { s.edit_picked(leporello.ops.Args { turn: .Some(if it.turn >= 270.0 { 0.0 } else { it.turn + 90.0 }) }, "") } }
         .Line { index, change } => {
             if index < s.lines.len() {
                 let before = s.lines[index].value.clone()
@@ -453,10 +1065,38 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
                 if s.lines[index].value != before { s.write_lines() }
             }
         }
-        .AddLine => { s.lines.push(ui.TextField {}); s.write_lines() }
-        .MorePages => s.act("add_pages", leporello.ops.Args { page: if s.page > 0 { .Some(s.page + 1) } else { .None }, count: .Some(s.made.step) })
-        .FewerPages => s.act("remove_pages", leporello.ops.Args { page: .Some(s.page + 1), count: .Some(s.made.step) })
-        .Redo => { s.pick(0); s.act("auto_layout", leporello.ops.Args {}) }
+        .SplitLine { index } => {
+            if index < s.lines.len() {
+                let all = s.lines[index].value.clone()
+                let a = std.num.min(s.lines[index].selection.anchor, s.lines[index].selection.caret)
+                let b = std.num.max(s.lines[index].selection.anchor, s.lines[index].selection.caret)
+                s.lines[index].set(all[..a].clone())
+                let f = ui.TextField {}
+                f.set(all[b..].clone())
+                f.select(0, 0)
+                s.lines.insert(index + 1, move f) catch { std.NotFound { .. } => {} }
+                s.write_lines()
+                cmds.focus(line_id(index + 1))
+            }
+        }
+        .JoinLine { index } => {
+            if index > 0 && index < s.lines.len() {
+                let above = s.lines[index - 1].value.clone()
+                let at = above.len()
+                let below = s.lines[index].value.clone()
+                try { let _ = s.lines.remove(index)? } catch { std.NotFound { .. } => {} }
+                s.lines[index - 1].set("$above$below")
+                s.lines[index - 1].select(at, at)
+                s.write_lines()
+                cmds.focus(line_id(index - 1))
+            }
+        }
+        .GoLine { index } => cmds.focus(line_id(index))
+        .MorePages => s.act("add_pages", leporello.ops.Args { page: if s.page > 0 { let all = s.slots(); .Some(std.num.min(all[all.len() - 1] + 2, s.p.pages.len())) } else { .None }, count: .Some(s.made.step) })
+        .FewerPages => { let all = s.slots(); s.act("remove_pages", leporello.ops.Args { page: .Some(all[0] + 1), count: .Some(s.made.step) }) }
+        .CopyPages => { s.act("duplicate_page", leporello.ops.Args { page: .Some(s.page + 1) }) }
+        .MovePages { step } => s.move_pages(step)
+        .Again => { s.open = ""; s.pick([]); s.act("auto_layout", leporello.ops.Args {}) }
         .MorePhotos => { s.adding = true; s.screen = .New; if s.folder.is_empty() { s.start_folder() } }
         .Language => { s.set.lang = if s.set.lang == "de" { "en" } else { "de" }; s.keep_settings(); s.refresh() }
         .Dark => { s.set.dark = !s.set.dark; s.keep_settings() }
@@ -465,16 +1105,104 @@ pub fn update(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>) needs { std.s
             if !(std.sys.Fs.exists(dir) ?? false) { dir = std.path.join(s.user, "Documents") }
             try { s.files = leporello.ops.export(s.name, s.p, printer, std.path.join(dir, "Leporello"), s.fonts)?; s.note = "" } catch { leporello.store.Refused { why } => s.warn(why) }
         }
+        .Printer { index } => { s.press = index; s.note = ""; s.files = []; s.find_papers() }
+        .ShowFiles => { if !s.files.is_empty() { let at = std.path.parent(s.files[0]) ?? s.files[0].clone(); s.browser(at) } }
+        .ShowData => s.browser(s.home.clone())
+        .ShowProblem { index } => {
+            if index < s.issues.len() {
+                let q = s.issues[index].clone()
+                s.screen = .Editor
+                if q.page > 0 && q.page <= s.p.pages.len() { s.page = q.page - 1; s.pick(if q.item != 0 { [q.item] } else { [] }) }
+            }
+        }
         .OpenCewe => s.browser("https://www.cewe.de/cewe-fotobuch-von-pdf-konfigurator.html")
-        .Connect => {}
+        .Connect => {
+            let me = std.sys.Process.self_path() ?? "leporello"
+            let known = leporello.connect.agents(s.user, me)
+            let ran = leporello.connect.service(s.user, me)
+            s.set.agents_asked = true
+            s.keep_settings()
+            let who = std.text.join(known, ", ")
+            if known.is_empty() { s.say("No agent could be set up. They can still run: leporello help", "Kein Agent konnte eingerichtet werden. Sie können trotzdem ausführen: leporello help") }
+            else if ran { s.say("$who can work with Leporello now. Restart it if it's open.", "Eingerichtet: $who. Falls offen, einmal neu starten.") }
+            else { s.say("$who can work with Leporello now. The background service couldn't start, but it isn't needed for this.", "Eingerichtet: $who. Der Hintergrunddienst ließ sich nicht starten, wird dafür aber nicht gebraucht.") }
+        }
+        .NoAgents => { s.set.agents_asked = true; s.keep_settings() }
+        .Form { index, change } => {
+            // What was priced and what gets ordered must be the same, so nothing changes while a step runs.
+            if index < s.form.len() && s.job.is_empty() {
+                let _ = s.form[index].apply_change(change)
+                s.take_form()
+                if index >= FIRST_ADDRESS { s.forget_price() }
+            }
+        }
+        .Copies { step } => { if !s.job.is_empty() { return }; s.copies = std.num.clamp(s.copies.to_i64() + step, 1, 100).to_u64(); s.forget_price() }
+        .Stock { index } => { s.open = ""; if index < s.choices.len() && s.job.is_empty() { s.choice = index; s.forget_price() } }
+        .Ask { step } => s.ask(step)
+        .Way { index } => { if s.draft.is_empty() && s.job.is_empty() { s.way = index } }
+        .Place => {
+            if s.draft.is_empty() || s.placed || !s.job.is_empty() { return }
+            try { leporello.gelato.place(s.draft, s.set.gelato_key)?; s.placed = true; s.say("Ordered. Gelato sends the confirmation and the tracking link.", "Bestellt. Gelato schickt die Bestätigung und den Sendungslink.") } catch { leporello.store.Refused { why } => s.warn(why) }
+        }
     }
     let _ = cmds.len()
 }
 
-priv fn State.write_lines(mut s: State) needs { std.sys.Fs } {
+priv fn State.turn_page(mut s: State, on: bool) {
+    let all = s.slots()
+    let to = if on { all[all.len() - 1] + 1 } else if all[0] == 0 { return } else { all[0] - 1 }
+    if to >= s.p.pages.len() { return }
+    s.page = spread(s.made.family == .Book, s.p.pages.len(), to)[0]
+    s.strip = 0
+    s.pick([])
+}
+
+/// Swaps the open double page with the one before or after it.
+priv fn State.move_pages(mut s: State, step: i64) needs { std.sys.Fs, std.sys.Clock } {
+    let all = s.slots()
+    if all.len() != 2 { return }
+    let last = s.p.pages.len() - 1
+    if step > 0 && all[1] + 2 >= last || step < 0 && all[0] < 4 { return }
+    // One page at a time from its near side, so left stays left.
+    let steps: Vec<(str, leporello.ops.Args)> = []
+    if step > 0 { for _k in 0u64..2 { steps.push(("move_page", leporello.ops.Args { page: .Some(all[0] + 1), to: .Some(all[1] + 3) })) } }
+    else { for _k in 0u64..2 { steps.push(("move_page", leporello.ops.Args { page: .Some(all[1] + 1), to: .Some(all[0] - 1) })) } }
+    s.many(steps, "")
+    s.page = if step > 0 { all[0] + 2 } else { all[0] - 2 }
+}
+
+priv fn State.paste(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
+    let steps: Vec<(str, leporello.ops.Args)> = []
+    for it in s.clip {
+        let kind = match it.kind { .Photo => "photo", .Text => "text", .Shape => "shape", .Month => "month", .Year => "year" }
+        // On the same page the copy lands a little to the side, on another page in the same place.
+        let off = if s.p.pages[s.page].items.any({ x => x.id == it.id }) { 5.0 } else { 0.0 }
+        steps.push(("add_item", leporello.ops.Args {
+            page: .Some(s.page + 1), kind: .Some(kind), x: .Some(it.x + off), y: .Some(it.y + off), w: .Some(it.w), h: .Some(it.h), turn: .Some(it.turn), photo: .Some(it.photo), zoom: .Some(it.zoom), focus_x: .Some(it.focus_x), focus_y: .Some(it.focus_y)
+            text: .Some(it.text.clone()), font: .Some(it.font.clone()), size: .Some(it.size), bold: .Some(it.bold), align: .Some(match it.align { .Left => "left", .Center => "center", .Right => "right" }), color: .Some(it.color.clone())
+            border: .Some(it.border), border_color: .Some(it.border_color.clone()), year: .Some(it.year), month: .Some(std.num.max(it.month, 1))
+        }))
+    }
+    s.many(steps, "")
+}
+
+/// Where line `i` of the picked text is typed, in the panel on the right.
+priv fn line_id(i: u64) -> ui.Id {
+    ui.Id.root().child("root").child("all").child("mid").child("right").child("s").child("in").child("line").index(i).child("f")
+}
+
+/// Puts the caret into the picked text with its first line marked, so typing replaces it.
+priv fn State.type_over(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    if s.lines.is_empty() || s.picked.len() != 1 { return }
+    s.lines[0].select_all()
+    cmds.focus(line_id(0))
+}
+
+priv fn State.write_lines(mut s: State) needs { std.sys.Fs, std.sys.Clock } {
     let all: Vec<str> = []
     for l in s.lines { all.push(l.value.clone()) }
-    s.edit_item(leporello.ops.Args { text: .Some(std.text.join(all, "\n")) })
+    let text = std.text.join(all, "\n")
+    if s.picked.len() == 1 { let id = s.picked[0]; s.many([("update_item", leporello.ops.Args { item: .Some(id), text: .Some(text) })], "text"); s.fill_nums(99) }
 }
 
 fn State.start_folder(mut s: State) needs { std.sys.Fs } {
@@ -491,17 +1219,6 @@ priv fn State.browser(mut s: State, url: str) needs { std.sys.Process } {
     if !ok { s.warn(url) }
 }
 
-/// Points per millimetre at which the page fits between the panels.
-pub fn fit(win_w: f32, win_h: f32, p: leporello.Product) -> f64 {
-    let w = std.num.max(win_w.to_f64() - LEFT - RIGHT - 48.0, 100.0)
-    let h = std.num.max(win_h.to_f64() - TOP - BOTTOM - 48.0, 100.0)
-    std.num.min(w / p.w, h / p.h)
-}
-pub const LEFT: f64 = 136.0
-pub const RIGHT: f64 = 248.0
-pub const TOP: f64 = 52.0
-pub const BOTTOM: f64 = 112.0
-
 priv fn stamp(p: leporello.Project, i: u64, salt: u64) -> u64 {
     let text = "${std.json.encode(p.pages[i])}${p.lang}${p.state}$salt"
     let h: u64 = 0xcbf29ce484222325
@@ -512,32 +1229,23 @@ priv fn stamp(p: leporello.Project, i: u64, salt: u64) -> u64 {
 /// Draws one missing picture and hands it to the graphics card. Returns whether there may be more to do.
 pub fn State.paint_next(mut s: State, mut w: ui.Window, info: ui.WindowInfo) -> bool needs { std.sys.Fs, ui.WindowHost } {
     while !s.drop.is_empty() { let id = s.drop[s.drop.len() - 1]; s.drop.truncate(s.drop.len() - 1); w.release_image(id) }
-    if s.screen != .Editor || s.page >= s.p.pages.len() { return false }
-    let busy = s.grab != .None && s.moved
-    let k = fit(info.w, info.h, s.made) * info.scale.to_f64()
-    // While dragging, a coarser picture keeps up with the hand.
-    let px = if busy { k * 0.5 } else { k }
-    let want = stamp(s.p, s.page, (px * 1000.0).to_u64())
-    if want != s.big_stamp {
-        let marks = leporello.scene.build(s.p, s.page, s.fonts, s.made.w, s.made.h, s.made.bleed)
-        s.need_shots(marks, k)
-        if (try leporello.raster.draw(marks, s.shots, s.fonts, s.made.w, s.made.h, 0.0, px)) is .Ok(im) {
-            s.big = w.replace_image(s.big, im.pixels, im.w.to_u64(), im.h.to_u64())
-        }
-        s.big_stamp = want
-        return true
+    match s.screen {
+        .Home => return s.paint_cover(mut w)
+        .New => return s.paint_peek(mut w)
+        .Order => return s.paint_cover(mut w)
+        .Editor => {}
+        _ => return false
     }
-    if busy { return false }
+    if s.page >= s.p.pages.len() { return false }
+    let busy = s.moved && s.grab != .None && s.grab != .Box
+    if s.paint_stage(mut w, info.scale.to_f64(), busy) { return true }
+    if busy || s.ghost.is_some() { return false }
     for i in 0..s.p.pages.len() {
         let id = s.p.pages[i].id
         let now = stamp(s.p, i, 1)
         let at = s.thumbs.find_index({ t => t.page == id })
         let old = if at is .Some(n) { if s.thumbs[n].stamp == now { continue }; s.thumbs[n].image } else { ui.ImageId.none() }
-        let marks = leporello.scene.build(s.p, i, s.fonts, s.made.w, s.made.h, s.made.bleed)
-        let k = 200.0 / std.num.max(s.made.w, s.made.h)
-        let shots = leporello.raster.shots(marks, s.p.photos, k)
-        let image = old
-        if (try leporello.raster.draw(marks, shots, s.fonts, s.made.w, s.made.h, 0.0, k)) is .Ok(im) { image = w.replace_image(old, im.pixels, im.w.to_u64(), im.h.to_u64()) }
+        let image = s.little(mut w, s.p, i, s.made, 200.0, old)
         if at is .Some(n) { s.thumbs[n].stamp = now; s.thumbs[n].image = image } else { s.thumbs.push(Thumb { page: id, stamp: now, image }) }
         return true
     }
@@ -545,16 +1253,174 @@ pub fn State.paint_next(mut s: State, mut w: ui.Window, info: ui.WindowInfo) -> 
         if s.pics.any({ x => x.photo == ph.id }) { continue }
         let image = ui.ImageId.none()
         let d = std.sys.Fs.read(ph.path) ?? []
-        if d.len() > 16 { if (try leporello.photo.load(d, ph.orient, 160)) is .Ok(im) { image = w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()) } }
+        if d.len() > 16 { if (try leporello.photo.load(d, ph.orient, 260)) is .Ok(im) { image = w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()) } }
         s.pics.push(Pic { photo: ph.id, image })
         return true
     }
     false
 }
 
-/// Keeps the open page's photos decoded, so moving things doesn't read files again.
+/// The pages on the stage, only as much of them as can be seen.
+priv fn State.paint_stage(mut s: State, mut w: ui.Window, dots: f64, busy: bool) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    let slots = s.slots()
+    while s.sheets.len() > slots.len() { let last = s.sheets.len() - 1; s.drop.push(s.sheets[last].image); s.sheets.truncate(last) }
+    while s.sheets.len() < slots.len() { s.sheets.push(Sheet { page: 0 }) }
+    let k = s.scale()
+    // While dragging, a coarser picture keeps up with the hand.
+    let px = k * dots * (if busy { 0.5 } else { 1.0 })
+    let changed = false
+    for n in 0..slots.len() {
+        let o = s.corner_of(n)
+        let x0 = std.num.max(o.0, 0.0)
+        let y0 = std.num.max(o.1, 0.0)
+        let x1 = std.num.min(o.0 + s.made.w * k, s.stage_w())
+        let y1 = std.num.min(o.1 + s.made.h * k, s.stage_h())
+        let i = slots[n]
+        let where = (((x0 - o.0) * 16.0).to_i64() * 73_856_093) ^ (((y0 - o.1) * 16.0).to_i64() * 19_349_663) ^ (((x1 - x0) * 16.0).to_i64() * 83_492_791) ^ (((y1 - y0) * 16.0).to_i64() * 49_979_687)
+        let now = stamp(s.p, i, (px * 1000.0).to_u64() ^ (where & 0x7fffffffffffffff).to_u64())
+        if s.sheets[n].stamp == now { s.sheets[n].x = x0; s.sheets[n].y = y0; continue }
+        changed = true
+        if x1 - x0 < 1.0 || y1 - y0 < 1.0 { s.sheets[n] = Sheet { page: i, stamp: now, image: s.sheets[n].image }; continue }
+        let marks = leporello.scene.build(s.p, i, s.fonts, s.made.w, s.made.h, s.made.bleed)
+        s.need_shots(marks, k * dots)
+        if (try leporello.raster.part(marks, s.shots, s.fonts, (x0 - o.0) / k, (y0 - o.1) / k, (x1 - x0) / k, (y1 - y0) / k, px)) is .Ok(im) {
+            let image = w.replace_image(s.sheets[n].image, im.pixels, im.w.to_u64(), im.h.to_u64())
+            s.sheets[n] = Sheet { page: i, stamp: now, image, x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+        }
+    }
+    changed
+}
+
+/// A whole page as a small picture, `size` pixels on its long side.
+priv fn State.little(s: State, mut w: ui.Window, p: leporello.Project, i: u64, made: leporello.Product, size: f64, old: ui.ImageId) -> ui.ImageId needs { std.sys.Fs, ui.WindowHost } {
+    let marks = leporello.scene.build(p, i, s.fonts, made.w, made.h, made.bleed)
+    let k = size / std.num.max(made.w, made.h)
+    let shots = leporello.raster.shots(marks, p.photos, k)
+    if (try leporello.raster.draw(marks, shots, s.fonts, made.w, made.h, 0.0, k)) is .Ok(im) { w.replace_image(old, im.pixels, im.w.to_u64(), im.h.to_u64()) } else { old }
+}
+
+priv fn State.paint_cover(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    for e in s.recent {
+        let at = s.covers.find_index({ c => c.name == e.name })
+        if at is .Some(n) { if s.covers[n].rev == e.rev { continue } }
+        let old = if at is .Some(n) { s.covers[n].image } else { ui.ImageId.none() }
+        let image = old
+        if (try leporello.store.load(s.home, e.name)) is .Ok(p) { if leporello.product(p.product) is .Some(made) { image = s.little(mut w, p, 0, made, 420.0, old) } }
+        if at is .Some(n) { s.covers[n].rev = e.rev; s.covers[n].image = image } else { s.covers.push(Cover { name: e.name.clone(), rev: e.rev, image }) }
+        return true
+    }
+    false
+}
+
+priv fn State.paint_peek(mut s: State, mut w: ui.Window) -> bool needs { std.sys.Fs, ui.WindowHost } {
+    for i in 0..s.peeks.len() {
+        if s.peeks[i].done { continue }
+        s.peeks[i].done = true
+        let d = std.sys.Fs.read(s.peeks[i].path) ?? []
+        if d.len() > 16 {
+            let m = leporello.photo.meta(d)
+            if (try leporello.photo.load(d, m.orient, 220)) is .Ok(im) { s.peeks[i].image = w.upload_image(im.pixels, im.w.to_u64(), im.h.to_u64()); s.peeks[i].w = im.w.to_f32(); s.peeks[i].h = im.h.to_f32() }
+        }
+        return true
+    }
+    false
+}
+
+/// Keeps the open pages' photos decoded, so moving things doesn't read files again.
 priv fn State.need_shots(mut s: State, marks: Vec<leporello.scene.Mark>, k: f64) needs { std.sys.Fs } {
-    let missing = false
-    for m in marks { if m is .Photo { photo, .. } { if !s.shots.ids.contains(photo) { missing = true } } }
-    if missing { s.shots = leporello.raster.shots(marks, s.p.photos, k * 1.2) }
+    if k > s.shots_k * 1.3 { s.shots = leporello.raster.Shots {}; s.shots_k = k }
+    if s.shots.ids.len() > 24 { s.shots = leporello.raster.Shots {} }
+    let missing: Vec<leporello.scene.Mark> = []
+    for m in marks { if m is .Photo { photo, .. } { if !s.shots.ids.contains(photo) { missing.push(m.clone()) } } }
+    if missing.is_empty() { return }
+    let more = leporello.raster.shots(missing, s.p.photos, s.shots_k * 1.2)
+    s.shots.ids.append_move(move more.ids)
+    s.shots.images.append_move(move more.images)
+}
+
+pub const FIRST_ADDRESS: u64 = 3
+
+priv fn State.take_form(mut s: State) {
+    if !s.form[0].value.trim().is_empty() { s.set.gelato_key = s.form[0].value.trim().clone() }
+    s.set.relay = s.form[1].value.trim().clone()
+    if !s.form[2].value.trim().is_empty() { s.set.relay_key = s.form[2].value.trim().clone() }
+    let v: Vec<str> = []
+    for f in s.form { v.push(f.value.clone()) }
+    s.set.ship = leporello.gelato.Address {
+        firstName: v[3].clone(), lastName: v[4].clone(), addressLine1: v[5].clone(), addressLine2: v[6].clone(), postCode: v[7].clone()
+        city: v[8].clone(), state: v[9].clone(), country: v[10].trim().upper(), email: v[11].trim().clone(), phone: v[12].clone()
+    }
+}
+
+/// A price only holds for exactly what it was asked for.
+priv fn State.forget_price(mut s: State) {
+    s.quote = leporello.gelato.Report {}
+    s.way = 0
+    s.draft = ""
+    s.placed = false
+}
+
+priv fn job_path(home: str) -> str { std.path.join(home, "job.json") }
+priv fn report_path(home: str) -> str { std.path.join(home, "report.json") }
+
+/// Gelato's papers show up by themselves once it's chosen.
+priv fn State.find_papers(mut s: State) needs { std.sys.Fs, std.sys.Process } {
+    if s.press == 1 && s.choices.is_empty() && s.job.is_empty() && !s.set.gelato_key.is_empty() && !s.set.relay.is_empty() { s.ask("find") }
+}
+
+/// Starts the next step of an order in its own process.
+priv fn State.ask(mut s: State, step: str) needs { std.sys.Fs, std.sys.Process } {
+    if !s.job.is_empty() || (step == "draft" && !s.draft.is_empty()) { return }
+    s.note = ""
+    s.keep_settings()
+    if step != "find" {
+        let wrong = leporello.gelato.address_problem(s.set.ship, s.set.lang == "de")
+        if !wrong.is_empty() { s.warn(wrong); return }
+        if s.choice >= s.choices.len() { return }
+    }
+    if step == "price" { s.forget_price(); s.quote_rev = s.p.rev }
+    if step == "draft" && (s.p.rev != s.quote_rev || s.way >= s.quote.shipping.len()) { s.forget_price(); return }
+    let j = leporello.gelato.Job {
+        step: step.clone(), project: s.name.clone(), uid: if s.choice < s.choices.len() { s.choices[s.choice].uid.clone() } else { "" }
+        copies: s.copies, to: s.set.ship.clone(), url: s.quote.url.clone(), shipping: if s.way < s.quote.shipping.len() { s.quote.shipping[s.way].uid.clone() } else { "" }
+    }
+    std.sys.Fs.remove(report_path(s.home)) ?? ()
+    let ok = try {
+        leporello.store.write_private(job_path(s.home), std.json.encode(j))?
+        let cmd = std.sys.command(std.sys.Process.self_path()?)
+        cmd.args = ["_job"]
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true })?
+        match move child.detach() { .Ok(_) => true, .Err(e) => { let std.sys.IoDetachError { child: left, .. } = move e; std.sys.IoChild.abort(move left); false } }
+    } catch { std.sys.IoError { .. } => false }
+    if ok { s.job = step.clone(); s.waited = 0 } else { let why = s.t("The order couldn't be started.", "Die Bestellung ließ sich nicht starten."); s.warn(why) }
+}
+
+/// Picks up what the background process found.
+priv fn State.listen(mut s: State) needs { std.sys.Fs } {
+    if s.job.is_empty() { return }
+    s.waited += 1
+    let text = std.sys.Fs.read_text(report_path(s.home)) ?? ""
+    if text.is_empty() {
+        if s.waited > 600 { s.job = ""; let why = s.t("No answer came back. Look on Gelato's website before trying again.", "Es kam keine Antwort. Schau auf der Gelato-Website nach, bevor du es nochmal versuchst."); s.warn(why) }
+        return
+    }
+    let .Some(r) = (try std.json.decode<leporello.gelato.Report>(text)).ok() else { return }
+    let step = s.job.clone()
+    s.job = ""
+    std.sys.Fs.remove(report_path(s.home)) ?? ()
+    if !r.why.is_empty() { s.warn(r.why); return }
+    if r.step != step { return }
+    if step == "find" { s.choices = r.choices.clone(); s.choice = 0 }
+    // Something may have changed while the price was on its way.
+    if step == "price" && s.p.rev == s.quote_rev { s.quote = r.clone(); s.way = 0 }
+    if step == "draft" { s.draft = r.order.clone() }
+}
+
+/// The background process: reads the job, does it, writes the report.
+pub fn job(home: str, fonts: leporello.font.Fonts, stamp: str) -> u8 needs { std.sys.Fs, std.sys.Process } {
+    let j = std.json.decode<leporello.gelato.Job>(std.sys.Fs.read_text(job_path(home)) ?? "{}") ?? leporello.gelato.Job {}
+    std.sys.Fs.remove(job_path(home)) ?? ()
+    let r = leporello.gelato.work(home, j, fonts, stamp) catch { leporello.store.Refused { why } => leporello.gelato.Report { step: j.step.clone(), why } }
+    let ok = try { leporello.store.write_private(report_path(home), std.json.encode(r))?; true } catch { std.sys.IoError { .. } => false }
+    if ok { 0 } else { 1 }
 }

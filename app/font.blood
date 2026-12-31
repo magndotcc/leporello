@@ -282,6 +282,12 @@ pub fn Fonts.load() -> Fonts fails { BadFont } {
     all.push(unpack(leporello.font_data.SANS_BOLD, "LeporelloSans-Bold")?)
     all.push(unpack(leporello.font_data.SERIF_REGULAR, "LeporelloSerif")?)
     all.push(unpack(leporello.font_data.SERIF_BOLD, "LeporelloSerif-Bold")?)
+    all.push(unpack(leporello.font_data.ELEGANT_REGULAR, "LeporelloElegant")?)
+    all.push(unpack(leporello.font_data.ELEGANT_BOLD, "LeporelloElegant-Bold")?)
+    all.push(unpack(leporello.font_data.MODERN_REGULAR, "LeporelloModern")?)
+    all.push(unpack(leporello.font_data.MODERN_BOLD, "LeporelloModern-Bold")?)
+    all.push(unpack(leporello.font_data.HANDWRITING_REGULAR, "LeporelloHandwriting")?)
+    all.push(unpack(leporello.font_data.HANDWRITING_BOLD, "LeporelloHandwriting-Bold")?)
     Fonts { all: move all }
 }
 
@@ -290,8 +296,12 @@ priv fn unpack(text: str, name: str) -> Font fails { BadFont } {
     parse(move data, name)?
 }
 
+/// In the order `Fonts.load` puts them.
+pub const FAMILIES: [str; 5] = ["sans", "serif", "elegant", "modern", "handwriting"]
+
 pub fn index(family: str, bold: bool) -> u64 {
-    (if family == "serif" { 2u64 } else { 0u64 }) + (if bold { 1u64 } else { 0u64 })
+    for i in 0..FAMILIES.len() { if FAMILIES[i] == family { return i * 2 + (if bold { 1u64 } else { 0u64 }) } }
+    if bold { 1 } else { 0 }
 }
 
 /// Breaks text into lines no wider than `max`, keeping the breaks the writer typed.

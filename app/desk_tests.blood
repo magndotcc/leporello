@@ -1,0 +1,224 @@
+namespace leporello.desk
+
+priv fn fresh_state(home: str, product: str, photos: u64) -> State needs { std.sys.Fs, std.sys.Clock } fails { leporello.store.Refused, leporello.font.BadFont } {
+    let p = leporello.Project { title: "Test", product: product.clone(), year: 2027, month: 1 }
+    for i in 0..photos { let id = p.take_id(); p.photos.push(leporello.Photo { id, path: "/nowhere/$i.jpg", w: 3000, h: 2000, taken: (i * 86400).to_i64() + 1_000_000, sharp: 50.0, look: (i + 1).wrapping_mul(0x9e3779b97f4a7c15) }) }
+    leporello.layout.draft(mut p, leporello.product(product) ?? leporello.products()[0].clone())
+    let name = leporello.store.create(home, move p)?
+    let s = open(home, home, 2027, leporello.font.Fonts.load()?)
+    s.open_project(name)
+    s
+}
+
+/// A poster with nothing on it.
+priv fn bare(home: str) -> State needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { leporello.store.Refused, leporello.font.BadFont } {
+    let s = fresh_state(home, "poster-a3", 0)?
+    tell(mut s, .All)
+    tell(mut s, .Delete)
+    s
+}
+
+/// One gesture on the stage, given in millimetres on the current page.
+priv fn pull(mut s: State, x0: f64, y0: f64, x1: f64, y1: f64, clicks: u32, shift: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } {
+    let o = s.corner_of(s.slot_of(s.page))
+    let k = s.scale()
+    let c = ui.Cmds.new<Msg>()
+    update(mut s, .Press { x: o.0 + x0 * k, y: o.1 + y0 * k, clicks, shift, right: false, middle: false }, mut c)
+    update(mut s, .Drag { x: o.0 + (x0 + x1) / 2.0 * k, y: o.1 + (y0 + y1) / 2.0 * k, shift: false }, mut c)
+    update(mut s, .Drag { x: o.0 + x1 * k, y: o.1 + y1 * k, shift: false }, mut c)
+    update(mut s, .Release, mut c)
+}
+
+priv fn tell(mut s: State, move m: Msg) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } { let c = ui.Cmds.new<Msg>(); update(mut s, move m, mut c) }
+
+priv fn near(a: f64, b: f64) -> bool { std.f64.abs(a - b) < 0.2 }
+
+test "things on the page can be picked, moved, resized, turned and undone by hand" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = bare(t.path().clone())?
+        tell(mut s, .Tab(.Shapes))
+        tell(mut s, .AddShape(false))
+        let it = s.item() ?? leporello.Item { id: 0, kind: .Text, x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert it.kind == .Shape
+        let id = it.id
+        // Move by its middle, to a place where nothing snaps.
+        pull(mut s, it.x + 20.0, it.y + 20.0, it.x + 37.0, it.y + 33.0, 1, false)
+        let a = s.item() ?? it.clone()
+        assert near(a.x, it.x + 17.0) && near(a.y, it.y + 13.0) && near(a.w, it.w)
+        // Pull the bottom right corner.
+        pull(mut s, a.x + a.w, a.y + a.h, a.x + a.w - 23.0, a.y + a.h - 31.0, 1, false)
+        let b = s.item() ?? it.clone()
+        assert near(b.w, a.w - 23.0) && near(b.h, a.h - 31.0) && near(b.x, a.x) && near(b.y, a.y)
+        // Turn with the stalk: from straight up to straight right.
+        let k = s.scale()
+        let mx = b.x + b.w / 2.0
+        let my = b.y + b.h / 2.0
+        pull(mut s, mx, b.y - STALK / k, mx + 60.0, my + 0.5, 1, false)
+        let r = s.item() ?? it.clone()
+        assert r.turn == 90.0
+        assert leporello.store.load(s.home, s.name)?.pages[0].items[0].turn == 90.0
+        tell(mut s, .Undo)
+        tell(mut s, .Undo)
+        assert near(s.p.pages[0].items[0].w, a.w) && s.can_redo
+        tell(mut s, .Redo)
+        assert near(s.p.pages[0].items[0].w, b.w)
+        // A click on empty paper lets go; Delete then does nothing.
+        pull(mut s, 2.0, 2.0, 2.0, 2.0, 1, false)
+        assert s.picked.is_empty()
+        tell(mut s, .Delete)
+        assert s.p.pages[0].items.len() == 1
+        pull(mut s, b.x + 5.0, b.y + 5.0, b.x + 5.0, b.y + 5.0, 1, false)
+        assert s.picked == [id]
+        tell(mut s, .Delete)
+        assert s.p.pages[0].items.is_empty()
+    }
+}
+
+test "edges snap to the page and to each other" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = bare(t.path().clone())?
+        tell(mut s, .AddShape(false))
+        let it = s.item() ?? leporello.Item { id: 0, kind: .Text, x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        // Almost to the left edge of the paper.
+        pull(mut s, it.x + 20.0, it.y + 20.0, 20.6, it.y + 20.0, 1, false)
+        assert (s.item() ?? it.clone()).x == 0.0
+        assert s.snap_x.is_none()
+    }
+}
+
+test "several things move, line up and are copied together" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = bare(t.path().clone())?
+        for i in 0u64..3 {
+            tell(mut s, .AddShape(false))
+            let id = s.picked[0]
+            s.act("update_item", leporello.ops.Args { item: .Some(id), x: .Some(30.0 + i.to_f64() * 11.0), y: .Some(40.0 + i.to_f64() * 70.0), w: .Some(40.0), h: .Some(20.0) })
+        }
+        tell(mut s, .All)
+        assert s.picked.len() == 3
+        tell(mut s, .Line_up("left"))
+        for it in s.p.pages[0].items { assert it.x == 30.0 }
+        tell(mut s, .Undo)
+        assert s.p.pages[0].items[2].x == 52.0
+        tell(mut s, .All)
+        tell(mut s, .Nudge { dx: 0.5, dy: 0.0 })
+        tell(mut s, .Nudge { dx: 0.5, dy: 0.0 })
+        assert s.p.pages[0].items[0].x == 31.0
+        // Presses right after each other are one step back.
+        tell(mut s, .Undo)
+        assert s.p.pages[0].items[0].x == 30.0
+        tell(mut s, .All)
+        tell(mut s, .Copy)
+        tell(mut s, .Paste)
+        assert s.p.pages[0].items.len() == 6 && s.picked.len() == 3 && s.p.pages[0].items[3].x == 35.0
+        // Drag a box around the first one only.
+        tell(mut s, .Escape)
+        pull(mut s, 10.0, 30.0, 34.0, 45.0, 1, false)
+        assert s.picked.len() == 1
+        tell(mut s, .Order("front"))
+        assert s.p.pages[0].items[5].id == s.picked[0]
+    }
+}
+
+test "photos drop onto frames, onto paper, and across the fold" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fresh_state(t.path().clone(), "book-square-20", 40)?
+        tell(mut s, .ShowPage(4))
+        assert s.slots() == [4, 5]
+        let was = s.p.pages[4].items[0].clone()
+        let other = s.p.photos[30].id
+        let o = s.corner_of(0)
+        let k = s.scale()
+        let x = LEFT + o.0 + (was.x + was.w / 2.0) * k
+        let y = TOP + o.1 + (was.y + was.h / 2.0) * k
+        tell(mut s, .Lift { id: other, x: 100.0, y: 200.0 })
+        tell(mut s, .Carry { x, y })
+        tell(mut s, .Drop)
+        assert s.p.pages[4].items[0].photo == other
+        // Over to the right page.
+        tell(mut s, .Escape)
+        let before = s.p.pages[5].items.len()
+        pull(mut s, was.x + was.w / 2.0, was.y + was.h / 2.0, was.x + was.w / 2.0 + 203.0, was.y + was.h / 2.0 + 7.0, 1, false)
+        assert s.page == 5 && s.p.pages[5].items.len() == before + 1 && s.p.pages[4].items.is_empty()
+        // On bare paper it gets its own frame, in the photo's shape.
+        tell(mut s, .Lift { id: other, x: 100.0, y: 200.0 })
+        tell(mut s, .Carry { x: LEFT + o.0 + 100.0 * k, y: TOP + o.1 + 60.0 * k })
+        tell(mut s, .Drop)
+        assert s.page == 4 && s.p.pages[4].items.len() == 1 && near(s.p.pages[4].items[0].w / s.p.pages[4].items[0].h, 1.5)
+        // Let go outside the stage: nothing happens.
+        tell(mut s, .Lift { id: other, x: 100.0, y: 200.0 })
+        tell(mut s, .Carry { x: 120.0, y: 300.0 })
+        tell(mut s, .Drop)
+        assert s.p.pages[4].items.len() == 1
+    }
+}
+
+test "double pages move, copy and go without mixing left and right" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = fresh_state(t.path().clone(), "book-square-20", 40)?
+        let n = s.p.pages.len()
+        tell(mut s, .ShowPage(4))
+        let a = s.p.pages[4].id
+        let b = s.p.pages[5].id
+        let c = s.p.pages[6].id
+        tell(mut s, .MovePages(1))
+        assert s.p.pages[6].id == a && s.p.pages[7].id == b && s.p.pages[4].id == c && s.page == 6
+        tell(mut s, .MovePages(-1))
+        assert s.p.pages[4].id == a && s.p.pages[5].id == b && s.p.pages[6].id == c
+        tell(mut s, .CopyPages)
+        assert s.p.pages.len() == n + 2 && s.p.pages[6].items.len() == s.p.pages[4].items.len() && s.p.pages[8].id == c
+        tell(mut s, .MorePages)
+        assert s.p.pages.len() == n + 4 && s.p.pages[6].items.is_empty()
+        tell(mut s, .ShowPage(6))
+        tell(mut s, .FewerPages)
+        assert s.p.pages.len() == n + 2
+        assert spread(true, 32, 0) == [0] && spread(true, 32, 1) == [1] && spread(true, 32, 3) == [2, 3] && spread(true, 32, 30) == [30] && spread(true, 32, 31) == [31] && spread(false, 13, 4) == [4]
+    }
+}
+
+test "typed numbers, words and colors change the item" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = bare(t.path().clone())?
+        tell(mut s, .AddText(0))
+        assert s.lines.len() == 1 && s.nums.len() == 6
+        let none = leporello.Item { id: 0, kind: .Photo, x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        let one = (s.item() ?? none).h
+        s.lines[0].select(4, 5)
+        tell(mut s, .SplitLine(0))
+        assert s.lines.len() == 2 && (s.item() ?? none).text == "Your\ntext"
+        assert (s.item() ?? none).h > one * 1.9
+        tell(mut s, .JoinLine(1))
+        assert s.lines.len() == 1 && (s.item() ?? none).text == "Yourtext" && s.lines[0].selection.caret == 4
+        assert (s.item() ?? none).h == one
+        tell(mut s, .Font(4))
+        tell(mut s, .Bold)
+        tell(mut s, .Ink("#b23a2e"))
+        let it = s.item() ?? leporello.Item { id: 0, kind: .Photo, x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+        assert it.font == "handwriting" && it.bold && it.color == "#b23a2e" && s.hex.value == "#b23a2e"
+    }
+}
+
+test "zooming keeps the point under the mouse" {
+    provide { std.sys.Host } {
+        let t = std.r#test.TempDir.with_prefix("leporello")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let s = bare(t.path().clone())?
+        let a = s.spot(200.0, 150.0)
+        tell(mut s, .Wheel { x: 200.0, y: 150.0, dx: 0.0, dy: -24.0, zoom: true, fine: false })
+        tell(mut s, .Wheel { x: 200.0, y: 150.0, dx: 0.0, dy: -24.0, zoom: true, fine: false })
+        let b = s.spot(200.0, 150.0)
+        assert s.zoom > 1.2 && near(a.1, b.1) && near(a.2, b.2)
+    }
+}

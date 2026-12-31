@@ -80,9 +80,9 @@ priv fn lock(home: str) -> std.os.Fd needs { std.sys.Fs } fails { Refused } {
     fd
 }
 
-priv fn versions(home: str, name: str) -> Vec<u64> needs { std.sys.Fs } {
+priv fn versions(dir: str) -> Vec<u64> needs { std.sys.Fs } {
     let out: Vec<u64> = []
-    for e in std.sys.Fs.list(past(home, name)) ?? [] {
+    for e in std.sys.Fs.list(dir) ?? [] {
         if e.name.ends_with(".json") {
             let n: Option<u64> = try std.num.parse_u64(e.name[..e.name.len() - 5])
             if n is .Some(v) { out.push(v) }
@@ -109,7 +109,10 @@ pub fn create(home: str, move p: leporello.Project) -> str needs { std.sys.Fs } 
 }
 
 /// Reads the latest version, lets `f` change it, and saves it with the old version kept for undo.
-pub fn change<E>(home: str, name: str, f: (mut leporello.Project) -> () fails E) -> leporello.Project needs { std.sys.Fs } fails { Refused, E } {
+pub fn change<E>(home: str, name: str, f: (mut leporello.Project) -> () fails E) -> leporello.Project needs { std.sys.Fs } fails { Refused, E } { edit<E>(home, name, true, f)? }
+
+/// Like `change`. With `keep` off, it counts as part of the change before it, so one undo takes back both.
+pub fn edit<E>(home: str, name: str, keep: bool, f: (mut leporello.Project) -> () fails E) -> leporello.Project needs { std.sys.Fs } fails { Refused, E } {
     let fd = lock(home)?
     defer std.sys.Fs.close_quiet(move fd)
     let p = load(home, name)?
@@ -117,29 +120,46 @@ pub fn change<E>(home: str, name: str, f: (mut leporello.Project) -> () fails E)
     let rev = p.rev
     f(mut p)?
     p.rev = rev + 1
-    let old = past(home, name)
-    std.sys.Fs.make_dir_all(old) catch { e => { fail io(e) } }
-    std.sys.Fs.write_atomic(std.path.join(old, "$rev.json"), before) catch { e => { fail io(e) } }
-    let all = versions(home, name)
-    if all.len() > KEEP { for i in 0..all.len() - KEEP { std.sys.Fs.remove(std.path.join(old, "${all[i]}.json")) ?? () } }
+    if keep {
+        push(past(home, name), rev, before)?
+        std.sys.Fs.remove_tree(next(home, name)) ?? ()
+    }
     put(home, name, p)?
     p
 }
 
+/// What undo took back, for redo.
+priv fn next(home: str, name: str) -> str { std.path.join(std.path.join(home, "redo"), name) }
+
+priv fn push(dir: str, rev: u64, text: str) needs { std.sys.Fs } fails { Refused } {
+    std.sys.Fs.make_dir_all(dir) catch { e => { fail io(e) } }
+    std.sys.Fs.write_atomic(std.path.join(dir, "$rev.json"), text) catch { e => { fail io(e) } }
+    let all = versions(dir)
+    if all.len() > KEEP { for i in 0..all.len() - KEEP { std.sys.Fs.remove(std.path.join(dir, "${all[i]}.json")) ?? () } }
+}
+
 /// Goes back one change. Works for changes made by agents too.
-pub fn undo(home: str, name: str) -> leporello.Project needs { std.sys.Fs } fails { Refused } {
+pub fn undo(home: str, name: str) -> leporello.Project needs { std.sys.Fs } fails { Refused } { swap(home, name, past(home, name), next(home, name), "Nothing to undo.")? }
+pub fn redo(home: str, name: str) -> leporello.Project needs { std.sys.Fs } fails { Refused } { swap(home, name, next(home, name), past(home, name), "Nothing to redo.")? }
+
+pub fn can_undo(home: str, name: str) -> bool needs { std.sys.Fs } { !versions(past(home, name)).is_empty() }
+pub fn can_redo(home: str, name: str) -> bool needs { std.sys.Fs } { !versions(next(home, name)).is_empty() }
+
+/// Takes the newest version out of `from` and puts the current one into `to`.
+priv fn swap(home: str, name: str, from: str, to: str, none: str) -> leporello.Project needs { std.sys.Fs } fails { Refused } {
     if !valid_name(name) { fail Refused { why: "\"$name\" isn't a project name." } }
     let fd = lock(home)?
     defer std.sys.Fs.close_quiet(move fd)
-    let all = versions(home, name)
-    if all.is_empty() { fail Refused { why: "Nothing to undo." } }
+    let all = versions(from)
+    if all.is_empty() { fail Refused { why: none.clone() } }
     let v = all[all.len() - 1]
-    let file = std.path.join(past(home, name), "$v.json")
-    let text = std.sys.Fs.read_text(file) catch { _ => { fail Refused { why: "The earlier version can't be read." } } }
-    let p = std.json.decode<leporello.Project>(text) catch { std.json.Bad { .. } => { fail Refused { why: "The earlier version is damaged." } } }
+    let file = std.path.join(from, "$v.json")
+    let text = std.sys.Fs.read_text(file) catch { _ => { fail Refused { why: "The other version can't be read." } } }
+    let p = std.json.decode<leporello.Project>(text) catch { std.json.Bad { .. } => { fail Refused { why: "The other version is damaged." } } }
     // The number still goes up, so an open window notices.
-    let now = load(home, name) catch { Refused { .. } => leporello.Project { title: "", product: "", rev: v + 1 } }
-    p.rev = now.rev + 1
+    let rev = v
+    if (try load(home, name)) is .Ok(now) { rev = now.rev; push(to, rev, std.json.encode(now))? }
+    p.rev = rev + 1
     put(home, name, p)?
     std.sys.Fs.remove(file) ?? ()
     p
@@ -154,4 +174,12 @@ pub fn remove(home: str, name: str) needs { std.sys.Fs } fails { Refused } {
     let n: u64 = 1
     while std.sys.Fs.exists(std.path.join(bin, "$name-$n.json")) ?? false { n += 1 }
     std.sys.Fs.rename(path(home, name), std.path.join(bin, "$name-$n.json")) catch { e => { fail io(e) } }
+}
+
+/// For files with keys or addresses in them: only this user may read them.
+pub fn write_private(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o600)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
 }

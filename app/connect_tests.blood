@@ -1,0 +1,19 @@
+namespace leporello.connect
+
+test "Cursor's own servers survive ours being added" {
+    let new = cursor("{\"mcpServers\":{\"other\":{\"command\":\"x\"}},\"more\":1}", "/opt/le \"po\"") ?? ""
+    let v = std.json.Value.parse(new)?
+    assert v.get("more")?.as_i64() == .Some(1)
+    assert v.get("mcpServers")?.get("other")?.get("command")?.as_str() == .Some("x")
+    assert v.get("mcpServers")?.get("leporello")?.get("command")?.as_str() == .Some("/opt/le \"po\"")
+    // Adding it twice changes nothing.
+    assert cursor(new, "/opt/le \"po\"") == .Some(new.clone())
+    assert cursor("", "/x").is_some()
+    assert cursor("// notes\n{}", "/x").is_none() && cursor("{\"mcpServers\":[]}", "/x").is_none()
+}
+
+test "the service files name the program safely" {
+    assert unit("/a b/le%po").contains("ExecStart=\"/a b/le%%po\" serve")
+    assert plist("/a&b").contains("<string>/a&amp;b</string>")
+    assert skill().starts_with("---\nname: leporello\n")
+}

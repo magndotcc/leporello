@@ -1,0 +1,581 @@
+/// The editor: photos and tools on the left, the pages in the middle, the picked thing on the right, all pages below.
+namespace leporello.desk
+
+fn editor(mut v: ui.View<Msg>, s: State, l: Look) {
+    keys(mut v, s)
+    top(mut v, s, l)
+    v.row("mid", ui.Box { h: .Fill }) { mut v =>
+        if !s.preview { drawer(mut v, s, l) }
+        if s.page < s.p.pages.len() { stage(mut v, s, l) }
+        if !s.preview { inspector(mut v, s, l) }
+    }
+    if !s.preview { strip(mut v, s, l) }
+}
+
+priv fn keys(mut v: ui.View<Msg>, s: State) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 'z' }, cmd, .Undo)
+    v.key(.Char { ch: 'z' }, ui.Mods { cmd: true, shift: true }, .Redo)
+    v.key(.Char { ch: 'y' }, cmd, .Redo)
+    v.key(.Char { ch: 'd' }, cmd, .Duplicate)
+    v.key(.Char { ch: '0' }, cmd, .Fit)
+    v.key(.Char { ch: '+' }, cmd, .Closer(1.25))
+    v.key(.Char { ch: '=' }, cmd, .Closer(1.25))
+    v.key(.Char { ch: '-' }, cmd, .Closer(0.8))
+    v.key(.Char { ch: 'p' }, cmd, .Go(.Order))
+    let all = s.slots()
+    v.key(.PageDown, ui.Mods {}, .ShowPage(all[all.len() - 1] + 1))
+    if all[0] > 0 { v.key(.PageUp, ui.Mods {}, .ShowPage(all[0] - 1)) }
+}
+
+priv fn gap(mut v: ui.View<Msg>, key: str, l: Look) {
+    let st = v.style(ui.Style { bg: .Some(c(l.line)) })
+    v.rect(key, ui.Box { w: .Fixed { pt: 1.0 }, h: .Fixed { pt: 22.0 }, style: st })
+}
+
+priv fn top(mut v: ui.View<Msg>, s: State, l: Look) {
+    let st = bar_style(mut v, l)
+    v.row("bar", ui.Box { h: px(TOP), gap: 6.0, align: .Center, style: st }) { mut v =>
+        tool(mut v, "home", "back", s.t("Projects", "Projekte"), l, false, true, .Go(.Home))
+        let quiet = v.style(ui.Style { font: ui.Font.sized(15.0, ui.FACE_MEDIUM), pad: ui.Insets.xy(8.0, 6.0), radius: 5.0, border_w: 1.0, bg: .Some(c(l.panel)), border: .Some(c(l.panel)), hover_border: .Some(c(l.line)), color: .Some(c(l.text)) })
+        v.text_field("title", s.t("Title", "Titel"), s.title, ui.FieldSpec { w: .Fixed { pt: 230.0 }, h: .Fixed { pt: 32.0 }, style: quiet }) { move x => Msg.Title(move x) }
+        words(mut v, "what", if s.note.is_empty() { "${s.made.name(s.set.lang)}  ·  ${s.t("saved", "gespeichert")}" } else { s.note.clone() }, 12.0, ui.FACE_REGULAR, if s.bad && !s.note.is_empty() { l.warn } else { l.quiet })
+        tool(mut v, "undo", "undo", s.t("Undo, Ctrl Z", "Rückgängig, Strg Z"), l, false, s.can_undo, .Undo)
+        tool(mut v, "redo", "redo", s.t("Redo, Ctrl Shift Z", "Wiederholen, Strg Umschalt Z"), l, false, s.can_redo, .Redo)
+        gap(mut v, "g1", l)
+        tool(mut v, "out", "minus", s.t("Zoom out", "Verkleinern"), l, false, true, .Closer(0.8))
+        v.row("z", ui.Box { w: .Fixed { pt: 44.0 } }) { mut v => let mid = v.style(ui.Style { font: ui.Font.aligned(12.0, ui.FACE_REGULAR, .Center), color: .Some(c(l.quiet)) }); v.text_box("t", "${(s.zoom * 100.0 + 0.5).to_i64()} %", .Fill, .Hug, mid) }
+        tool(mut v, "in", "plus", s.t("Zoom in", "Vergrößern"), l, false, true, .Closer(1.25))
+        tool(mut v, "fit", "fit", s.t("Whole page, Ctrl 0", "Ganze Seite, Strg 0"), l, false, true, .Fit)
+        gap(mut v, "g2", l)
+        tool(mut v, "guides", "guides", s.t("Print edges and margins", "Schnittkanten und Ränder"), ending(l), s.guides, true, .Guides)
+        tool(mut v, "eye", "eye", s.t("Preview", "Vorschau"), ending(l), s.preview, true, .Preview)
+        gap(mut v, "g3", l)
+        button(mut v, "print", if s.issues.is_empty() { s.t("Print", "Drucken") } else { s.t("Print (${s.issues.len()} to check)", "Drucken (${s.issues.len()} prüfen)") }, .Hug, l, true, .Go(.Order))
+    }
+}
+
+// ---- Left: what can go on the page
+
+priv fn drawer(mut v: ui.View<Msg>, s: State, l: Look) {
+    let rail = v.style(ui.Style { bg: .Some(c(l.panel)), pad: ui.Insets.xy(4.0, 8.0) })
+    let st = v.style(ui.Style { bg: .Some(c(l.panel)), border_w: 1.0, border: .Some(c(l.line)) })
+    v.row("left", ui.Box { w: px(LEFT), h: .Fill, style: st }) { mut v =>
+        v.col("rail", ui.Box { w: .Fixed { pt: 68.0 }, h: .Fill, gap: 2.0, style: rail }) { mut v =>
+            tab(mut v, "a", "photos", s.t("Photos", "Fotos"), s, l, .Photos)
+            tab(mut v, "b", "layouts", s.t("Layouts", "Layouts"), s, l, .Layouts)
+            tab(mut v, "c", "text", s.t("Text", "Text"), s, l, .Text)
+            tab(mut v, "d", "shapes", s.t("Shapes", "Formen"), s, l, .Shapes)
+            tab(mut v, "e", "paper", s.t("Paper", "Papier"), s, l, .Paper)
+            tab(mut v, "f", if is_calendar(s.made.family) { "calendar" } else { "project" }, if is_calendar(s.made.family) { s.t("Calendar", "Kalender") } else { s.t("Project", "Projekt") }, s, l, .Project)
+        }
+        v.col("panel", ui.Box { w: .Fill, h: .Fill, gap: 10.0, pad: ui.Insets.all(12.0) }) { mut v =>
+            match s.tab {
+                .Photos => photos(mut v, s, l)
+                .Layouts => layouts(mut v, s, l)
+                .Text => texts(mut v, s, l)
+                .Shapes => shapes(mut v, s, l)
+                .Paper => paper(mut v, s, l)
+                .Project => project(mut v, s, l)
+            }
+        }
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, key: str, name: str, label: str, s: State, l: Look, to: Tab) {
+    let on = s.tab == to
+    let st = v.style(ui.Style { bg: .Some(c(if on { l.line } else { l.panel })), hover_bg: .Some(c(l.line)), radius: 7.0, pad: ui.Insets.xy(2.0, 7.0) })
+    let small = v.style(ui.Style { font: ui.Font.aligned(11.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Center), color: .Some(c(if on { l.text } else { l.quiet })) })
+    v.col(key, ui.Box { w: .Fixed { pt: 60.0 }, gap: 3.0, align: .Center, style: st }) { mut v =>
+        v.on_click(.Tab(to))
+        icon(mut v, "i", name, 22.0, if on { l.text } else { l.quiet })
+        v.text_box("t", label, .Fill, .Hug, small)
+    }
+}
+
+priv fn photos(mut v: ui.View<Msg>, s: State, l: Look) {
+    button(mut v, "add", s.t("Add photos", "Fotos hinzufügen"), .Fill, l, false, .MorePhotos)
+    let shown: Vec<u64> = []
+    let free: u64 = 0
+    for i in 0..s.p.photos.len() { let u = s.used(s.p.photos[i].id); if !u { free += 1 }; if !s.unused || !u { shown.push(i) } }
+    v.row("f", ui.Box { gap: 6.0 }) { mut v =>
+        button(mut v, "all", s.t("All ${s.p.photos.len()}", "Alle ${s.p.photos.len()}"), .Fill, l, !s.unused, if s.unused { .Unused } else { .Escape })
+        button(mut v, "new", s.t("Unused $free", "Frei $free"), .Fill, l, s.unused, if s.unused { .Escape } else { .Unused })
+    }
+    if s.p.photos.is_empty() { words(mut v, "none", s.t("No photos yet.", "Noch keine Fotos."), 13.0, ui.FACE_REGULAR, l.quiet); return }
+    words(mut v, "how", s.t("Drag onto the page, or click to add.", "Auf die Seite ziehen oder anklicken."), 12.0, ui.FACE_REGULAR, l.quiet)
+    v.scroll("s", ui.Box { h: .Fill }) { mut v =>
+        v.col("in", ui.Box { gap: 6.0 }) { mut v =>
+            for r in 0..(shown.len() + 1) / 2 {
+                v.row_ix(r, ui.Box { gap: 6.0, align: .Center }) { mut v => for n in r * 2..std.num.min(r * 2 + 2, shown.len()) { photo(mut v, s, l, shown[n]) } }
+            }
+        }
+    }
+}
+
+priv fn photo(mut v: ui.View<Msg>, s: State, l: Look, i: u64) {
+    let ph = s.p.photos[i].clone()
+    let used = s.used(ph.id)
+    let k = std.num.min(92.0 / ph.w.to_f32(), 74.0 / ph.h.to_f32())
+    let size = ui.Size { w: ph.w.to_f32() * k, h: ph.h.to_f32() * k }
+    let cell = v.style(ui.Style { bg: .Some(c(l.panel)), hover_bg: .Some(c(l.line)), radius: 5.0 })
+    let dot = v.style(ui.Style { bg: .Some(c(BLUE)), corners: .Circle, border_w: 1.5, border: .Some(c(0xffffff)) })
+    v.stack_at("photo", i, ui.Box { w: .Fixed { pt: 98.0 }, h: .Fixed { pt: 80.0 }, style: cell }) { mut v =>
+        v.row("c", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            let ground = v.style(ui.Style { bg: .Some(c(l.line)), opacity: if used { 0.6 } else { 1.0 } })
+            v.stack("p", ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h }, style: ground }) { mut v => for t in s.pics { if t.photo == ph.id && !t.image.is_none() { v.image("i", size, t.image) } } }
+        }
+        if used { v.row("u", ui.Box { pad: ui.Insets.all(5.0) }) { mut v => v.rect("d", ui.Box { w: .Fixed { pt: 9.0 }, h: .Fixed { pt: 9.0 }, style: dot }) } }
+    }
+    v.on_input() { move e =>
+        let x = (e.rect.x + e.x).to_f64()
+        let y = (e.rect.y + e.y).to_f64()
+        match e.kind {
+            .Down { button, .. } => if button == .Left { ui.Reply<Msg>.Send(.Lift { id: ph.id, x, y }) } else { .Pass }
+            .Move => if s.ghost.is_some() { .Send(.Carry { x, y }) } else { .Pass }
+            .Up { .. } => .Send(.Drop)
+            .Cancel => .Send(.Escape)
+            _ => .Pass
+        }
+    }
+}
+
+priv fn layouts(mut v: ui.View<Msg>, s: State, l: Look) {
+    let n = s.frames()
+    head(mut v, "h", s.t("Photos on this page", "Fotos auf dieser Seite"), l)
+    for r in 0u64..2 {
+        v.row_at("n", r, ui.Box { gap: 5.0 }) { mut v => for i in r * 4 + 1..r * 4 + 5 { v.row_ix(i, ui.Box { w: .Fill }) { mut v => button(mut v, "b", "$i", .Fill, l, i == n, .Frames(i)) } } }
+    }
+    v.row("full", ui.Box { gap: 6.0 }) { mut v =>
+        button(mut v, "a", s.t("With margin", "Mit Rand"), .Fill, l, !s.full, if s.full { .Full } else { .Escape })
+        button(mut v, "b", s.t("Full page", "Randlos"), .Fill, l, s.full, if s.full { .Escape } else { .Full })
+    }
+    head(mut v, "g", s.t("Space between: ${s.gap.to_i64()} mm", "Abstand: ${s.gap.to_i64()} mm"), l)
+    slider(mut v, "gap", s.t("Space between", "Abstand"), s.gap, 0.0, 15.0, 1.0, 196.0, l) { x => Msg.Gap(x) }
+    if n == 0 { return }
+    head(mut v, "o", s.t("Arrangement", "Anordnung"), l)
+    let inside = leporello.layout.inside(s.made)
+    let area = if s.full { leporello.layout.Rect { x: 0.0, y: 0.0, w: s.made.w, h: s.made.h } } else { inside }
+    for it in s.p.pages[s.page].items { if it.kind == .Month || it.kind == .Year { if it.y > area.y + 20.0 { area.h = it.y - area.y - 4.0 } } }
+    let shapes: Vec<f64> = []
+    for id in s.photos_for(n) { shapes.push(if s.p.photo_index(id) is .Some(i) { std.num.clamp(s.p.photos[i].w.to_f64() / std.num.max(s.p.photos[i].h, 1).to_f64(), 0.4, 2.5) } else { 1.5 }) }
+    let all = leporello.layout.options(shapes, area.w, area.h, s.gap)
+    let k = 86.0 / std.num.max(s.made.w, s.made.h)
+    let size = ui.Size { w: (s.made.w * k).to_f32(), h: (s.made.h * k).to_f32() }
+    let page = v.style(ui.Style { bg: .Some(c(l.raised)), hover_bg: .Some(c(l.raised)), border_w: 1.0, border: .Some(c(l.line)), hover_border: .Some(c(BLUE)), pad: ui.Insets.all(1.0) })
+    v.scroll("s", ui.Box { h: .Fill }) { mut v =>
+        v.col("in", ui.Box { gap: 8.0 }) { mut v =>
+            let count = std.num.min(all.len(), 16)
+            for r in 0..(count + 1) / 2 {
+                v.row_ix(r, ui.Box { gap: 10.0 }) { mut v =>
+                    for i in r * 2..std.num.min(r * 2 + 2, count) {
+                        v.row_ix(i, ui.Box { w: .Fixed { pt: size.w + 2.0 }, h: .Fixed { pt: size.h + 2.0 }, style: page }) { mut v =>
+                            v.on_click(.Layout(i))
+                            v.canvas("c", size) { mut g, _ =>
+                                for q in all[i] {
+                                    let x0 = ((area.x + q.x) * k).to_f32() + 0.5
+                                    let y0 = ((area.y + q.y) * k).to_f32() + 0.5
+                                    let x1 = ((area.x + q.x + q.w) * k).to_f32() - 0.5
+                                    let y1 = ((area.y + q.y + q.h) * k).to_f32() - 0.5
+                                    g.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y0), ui.canvas.Pt.new(x1, y1), c(l.quiet), 0)
+                                    g.tri_solid(ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(x0, y1), c(l.quiet), 0)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn texts(mut v: ui.View<Msg>, s: State, l: Look) {
+    head(mut v, "h", s.t("Add text", "Text hinzufügen"), l)
+    let names = [s.t("Title", "Titel"), s.t("Heading", "Überschrift"), s.t("Text", "Fließtext"), s.t("Caption", "Bildunterschrift"), s.t("Handwriting", "Handschrift")]
+    let sizes: [f32; 5] = [24.0, 18.0, 14.0, 11.0, 19.0]
+    let card = v.style(ui.Style { bg: .Some(c(l.raised)), hover_bg: .Some(c(l.raised)), border_w: 1.0, border: .Some(c(l.line)), hover_border: .Some(c(l.quiet)), radius: 6.0, pad: ui.Insets.all(12.0) })
+    for i in 0u64..5 {
+        v.row_ix(i, ui.Box { style: card, align: .Center, h: .Fixed { pt: 54.0 } }) { mut v => v.on_click(.AddText(i)); words(mut v, "t", names[i], sizes[i], ui.FACE_REGULAR, l.text) }
+    }
+    words(mut v, "how", s.t("Click a text on the page to change its words, font, size and color.", "Klick einen Text auf der Seite an, um Worte, Schrift, Größe und Farbe zu ändern."), 12.0, ui.FACE_REGULAR, l.quiet)
+}
+
+priv fn piece(mut v: ui.View<Msg>, key: str, name: str, label: str, l: Look, move msg: Msg) {
+    let card = v.style(ui.Style { bg: .Some(c(l.raised)), hover_bg: .Some(c(l.raised)), border_w: 1.0, border: .Some(c(l.line)), hover_border: .Some(c(l.quiet)), radius: 6.0, pad: ui.Insets.xy(12.0, 10.0) })
+    v.row(key, ui.Box { gap: 12.0, align: .Center, style: card }) { mut v => v.on_click(move msg); icon(mut v, "i", name, 24.0, l.text); words(mut v, "t", label, 13.0, ui.FACE_REGULAR, l.text) }
+}
+
+priv fn shapes(mut v: ui.View<Msg>, s: State, l: Look) {
+    head(mut v, "h", s.t("Add to the page", "Zur Seite hinzufügen"), l)
+    piece(mut v, "frame", "frame", s.t("Photo frame", "Fotorahmen"), l, .AddFrame)
+    piece(mut v, "area", "paper", s.t("Colored area", "Farbfläche"), l, .AddShape(false))
+    piece(mut v, "line", "line", s.t("Line", "Linie"), l, .AddShape(true))
+    piece(mut v, "month", "calendar", s.t("Month calendar", "Monatskalender"), l, .AddMonth(false))
+    piece(mut v, "year", "calendar", s.t("Year calendar", "Jahreskalender"), l, .AddMonth(true))
+}
+
+const PAPERS2: [str; 7] = ["#d9c7b0", "#c9d6df", "#cfdccf", "#e3c9c4", "#5b4a42", "#33443b", "#4a2f35"]
+const PAPERS1: [str; 7] = ["#ffffff", "#f5f1e8", "#e9e9e9", "#1f1f1f", "#e8eef3", "#eaf0ea", "#f6e9e4"]
+const INKS1: [str; 8] = ["#1f1f1f", "#ffffff", "#7a7a7a", "#b23a2e", "#2f5d8a", "#3f6f4f", "#b07d2b", "#6b4a7a"]
+
+priv fn hex(mut v: ui.View<Msg>, s: State, l: Look) {
+    let st = field_style(mut v, l)
+    v.row("hex", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        words(mut v, "l", s.t("Any color, as #rrggbb", "Jede Farbe, als #rrggbb"), 12.0, ui.FACE_REGULAR, l.quiet)
+        v.text_field("f", s.t("Color", "Farbe"), s.hex, ui.FieldSpec { w: .Fixed { pt: 86.0 }, h: .Fixed { pt: 30.0 }, style: st }) { move x => Msg.Hex(move x) }
+    }
+}
+
+priv fn paper(mut v: ui.View<Msg>, s: State, l: Look) {
+    let now = s.p.pages[s.page].background.clone()
+    head(mut v, "h", s.t("Page color", "Seitenfarbe"), l)
+    swatches(mut v, "p1", PAPERS1, now, l) { x => Msg.Paper(x.clone()) }
+    swatches(mut v, "p2", PAPERS2, now, l) { x => Msg.Paper(x.clone()) }
+    if s.picked.is_empty() { hex(mut v, s, l) }
+    button(mut v, "all", s.t("Use on every page", "Für alle Seiten"), .Fill, l, false, .PaperAll)
+}
+
+priv fn project(mut v: ui.View<Msg>, s: State, l: Look) {
+    v.scroll("s", ui.Box { h: .Fill }) { mut v => v.col("in", ui.Box { gap: 10.0 }) { mut v =>
+        if is_calendar(s.made.family) {
+            calendar_settings(mut v, s, l, s.p.year, s.p.month, s.p.state)
+            head(mut v, "lh", s.t("Language of the calendar", "Sprache des Kalenders"), l)
+            v.row("lang", ui.Box { gap: 6.0 }) { mut v => button(mut v, "de", "Deutsch", .Fill, l, s.p.lang == "de", .CalendarLang("de")); button(mut v, "en", "English", .Fill, l, s.p.lang != "de", .CalendarLang("en")) }
+            rule(mut v, "r", l)
+        }
+        if s.made.family == .Book {
+            head(mut v, "ph", s.t("Pages", "Seiten"), l)
+            words(mut v, "pc", s.t("${s.p.pages.len() - 2} between the covers. Possible are ${s.made.min_pages} to ${s.made.max_pages}.", "${s.p.pages.len() - 2} zwischen den Deckeln. Möglich sind ${s.made.min_pages} bis ${s.made.max_pages}."), 13.0, ui.FACE_REGULAR, l.text)
+            rule(mut v, "r", l)
+        }
+        head(mut v, "ah", s.t("Start over", "Neu anfangen"), l)
+        words(mut v, "at", s.t("Leporello lays out every page again from all photos. Your changes go, but undo brings them back.", "Leporello gestaltet alle Seiten neu aus allen Fotos. Deine Änderungen sind dann weg, Rückgängig holt sie zurück."), 12.0, ui.FACE_REGULAR, l.quiet)
+        button(mut v, "again", if s.open == "again" { s.t("Yes, lay out everything again", "Ja, alles neu gestalten") } else { s.t("Lay out all pages again", "Alle Seiten neu gestalten") }, .Fill, l, s.open == "again", if s.open == "again" { .Again } else { .Toggle("again") })
+    } }
+}
+
+// ---- Middle: the pages
+
+priv fn stage(mut v: ui.View<Msg>, s: State, l: Look) {
+    let w = s.stage_w()
+    let h = s.stage_h()
+    let k = s.scale()
+    let slots = s.slots()
+    let clip_st = v.style(ui.Style { clip_children: true, bg: .Some(c(l.bg)) })
+    v.stack("stage", ui.Box { w: px(w), h: px(h), style: clip_st }) { mut v =>
+        let shade = v.style(ui.Style { bg: .Some(c(0xffffff)), shadow_blur: 16.0, shadow_dy: 4.0, shadow_alpha: 0.2 })
+        for n in 0..slots.len() {
+            for q in s.sheets { if q.page == slots[n] && q.w > 0.0 {
+                v.col_at("sheet", n, ui.Box { pad: ui.Insets { left: q.x.to_f32(), top: q.y.to_f32() } }) { mut v =>
+                    v.stack("p", ui.Box { w: px(q.w), h: px(q.h), style: shade }) { mut v => if !q.image.is_none() { v.image("i", ui.Size { w: q.w.to_f32(), h: q.h.to_f32() }, q.image) } }
+                }
+            } }
+        }
+        v.canvas("marks", ui.Size { w: w.to_f32(), h: h.to_f32() }) { mut g, _ =>
+            let blue = ui.canvas.StrokeStyle { width: 1.5, ink: c(BLUE) }
+            if slots.len() == 2 { g.line(s.dot(1, 0.0, 0.0), s.dot(1, 0.0, s.made.h), ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(0x000000, 0.18) }) }
+            if s.guides && !s.preview {
+                // Keep text inside the dashed line: outside it, the knife may come close.
+                let dash = ui.canvas.StrokeStyle { width: 1.0, ink: ui.Color.from_rgb(BLUE, 0.45), dash_period: 7.0, dash_duty: 0.55 }
+                let m = s.made.safe
+                for n in 0..slots.len() {
+                    g.line(s.dot(n, m, m), s.dot(n, s.made.w - m, m), dash)
+                    g.line(s.dot(n, s.made.w - m, m), s.dot(n, s.made.w - m, s.made.h - m), dash)
+                    g.line(s.dot(n, m, s.made.h - m), s.dot(n, s.made.w - m, s.made.h - m), dash)
+                    g.line(s.dot(n, m, m), s.dot(n, m, s.made.h - m), dash)
+                }
+            }
+            if !s.preview {
+                let slot = s.slot_of(s.page)
+                let all = s.items()
+                for it in all {
+                    for e in 0u64..4 {
+                        let a0 = handle(it, e)
+                        let b0 = handle(it, (e + 1) % 4)
+                        let a = turned(it, a0.0, a0.1, it.turn)
+                        let b = turned(it, b0.0, b0.1, it.turn)
+                        g.line(s.dot(slot, a.0, a.1), s.dot(slot, b.0, b.1), blue)
+                    }
+                }
+                if all.len() == 1 && s.grab != .Crop {
+                    let it = all[0].clone()
+                    let t0 = turned(it, it.x + it.w / 2.0, it.y, it.turn)
+                    let t1 = turned(it, it.x + it.w / 2.0, it.y - STALK / k, it.turn)
+                    g.line(s.dot(slot, t0.0, t0.1), s.dot(slot, t1.0, t1.1), blue)
+                    knob(mut g, s.dot(slot, t1.0, t1.1))
+                    for n in 0u64..8 { let q = handle(it, n); let p = turned(it, q.0, q.1, it.turn); knob(mut g, s.dot(slot, p.0, p.1)) }
+                }
+                let snapped = ui.canvas.StrokeStyle { width: 1.0, ink: c(0xd6336c) }
+                if s.snap_x is .Some(x) { g.line(s.dot(slot, x, -8.0), s.dot(slot, x, s.made.h + 8.0), snapped) }
+                if s.snap_y is .Some(y) { g.line(s.dot(slot, -8.0, y), s.dot(slot, s.made.w + 8.0, y), snapped) }
+                if s.grab == .Box && s.moved {
+                    let a = ui.canvas.Pt.new(s.from_x.to_f32(), s.from_y.to_f32())
+                    let b = ui.canvas.Pt.new(s.at_x.to_f32(), s.at_y.to_f32())
+                    let p = ui.canvas.Pt.new(b.x, a.y)
+                    let q = ui.canvas.Pt.new(a.x, b.y)
+                    let tint = ui.Color.from_rgb(BLUE, 0.12)
+                    g.tri_solid(a, p, b, tint, 0)
+                    g.tri_solid(a, b, q, tint, 0)
+                    let thin = ui.canvas.StrokeStyle { width: 1.0, ink: c(BLUE) }
+                    g.line(a, p, thin); g.line(p, b, thin); g.line(b, q, thin); g.line(q, a, thin)
+                }
+                // The frame a dragged photo would land in.
+                if s.ghost is .Some(d) { if d.moved && d.x > LEFT && d.x < LEFT + w && d.y > TOP && d.y < TOP + h {
+                    let spot = s.spot(d.x - LEFT, d.y - TOP)
+                    let under = hit(s.p.pages[spot.0], spot.1, spot.2)
+                    for it in s.p.pages[spot.0].items { if it.id == under && it.kind == .Photo {
+                        for e in 0u64..4 {
+                            let a0 = handle(it, e)
+                            let b0 = handle(it, (e + 1) % 4)
+                            let a = turned(it, a0.0, a0.1, it.turn)
+                            let b = turned(it, b0.0, b0.1, it.turn)
+                            g.line(s.dot(s.slot_of(spot.0), a.0, a.1), s.dot(s.slot_of(spot.0), b.0, b.1), ui.canvas.StrokeStyle { width: 4.0, ink: c(BLUE) })
+                        }
+                    } }
+                } }
+            }
+        }
+        if s.preview {
+            v.row("turn", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+                tool(mut v, "p", "back", s.t("Page before", "Seite davor"), l, false, slots[0] > 0, if slots[0] > 0 { .ShowPage(slots[0] - 1) } else { .Fit })
+                v.space()
+                tool(mut v, "n", "next", s.t("Next page", "Nächste Seite"), l, false, slots[slots.len() - 1] + 1 < s.p.pages.len(), .ShowPage(slots[slots.len() - 1] + 1))
+            }
+        }
+        if s.menu is .Some(m) {
+            let x = std.num.min(m.0, std.num.max(w - 230.0, 0.0))
+            let y = std.num.min(m.1, std.num.max(h - 300.0, 0.0))
+            v.col("menu", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left: x.to_f32(), top: y.to_f32() } }) { mut v =>
+                v.col("m", ui.Box { w: .Fixed { pt: 220.0 }, h: .Hug }) { mut v =>
+                    let labels: Vec<str> = []
+                    for q in MENU { labels.push(s.t(q.1, q.2)) }
+                    ui.kit.menu(mut v, "list", labels, theme(s)) { i => Msg.Menu(i) }
+                }
+            }
+        }
+    }
+    v.on_input() { move e =>
+        let x = e.x.to_f64()
+        let y = e.y.to_f64()
+        match e.kind {
+            .Down { button, clicks } => ui.Reply<Msg>.Send(.Press { x, y, clicks, shift: e.mods.shift, right: button == .Right, middle: button == .Middle })
+            .Move => if s.grab != .None { .Send(.Drag { x, y, shift: e.mods.shift }) } else { .Pass }
+            .Up { .. } => .Send(.Release)
+            .Cancel => .Send(.Escape)
+            .Wheel { dx, dy, precise } => .Send(.Wheel { x, y, dx: dx.to_f64(), dy: dy.to_f64(), zoom: e.mods.cmd, fine: precise })
+            .Key { key, .. } => {
+                let far: f64 = if e.mods.shift { 5.0 } else { 0.5 }
+                if e.mods.cmd {
+                    match key {
+                        .Char { ch } => if ch == 'c' { .Send(.Copy) } else if ch == 'v' { .Send(.Paste) } else if ch == 'a' { .Send(.All) } else { .Pass }
+                        _ => .Pass
+                    }
+                } else {
+                    match key {
+                        .Left => .Send(.Nudge { dx: 0.0 - far, dy: 0.0 })
+                        .Right => .Send(.Nudge { dx: far, dy: 0.0 })
+                        .Up => .Send(.Nudge { dx: 0.0, dy: 0.0 - far })
+                        .Down => .Send(.Nudge { dx: 0.0, dy: far })
+                        .Delete => .Send(.Delete)
+                        .Backspace => .Send(.Delete)
+                        _ => .Pass
+                    }
+                }
+            }
+            _ => .Pass
+        }
+    }
+}
+
+/// A place on a page as a point on the stage.
+priv fn State.dot(s: State, slot: u64, x: f64, y: f64) -> ui.canvas.Pt {
+    let o = s.corner_of(slot)
+    let k = s.scale()
+    ui.canvas.Pt.new((o.0 + x * k).to_f32(), (o.1 + y * k).to_f32())
+}
+
+priv fn knob(mut g: ui.canvas.Ctx, p: ui.canvas.Pt) {
+    g.arc(p, 2.5, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 5.0, ink: c(0xffffff) })
+    g.arc(p, 5.0, 0.0, 6.2831, ui.canvas.StrokeStyle { width: 1.5, ink: c(BLUE) })
+}
+
+// ---- Right: the picked thing
+
+priv fn number(mut v: ui.View<Msg>, s: State, l: Look, i: u64, label: str) {
+    let st = field_style(mut v, l)
+    v.row_at("num", i, ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+        v.row("l", ui.Box { w: .Fixed { pt: 40.0 } }) { mut v => words(mut v, "t", label, 12.0, ui.FACE_REGULAR, l.quiet) }
+        if i < s.nums.len() { v.text_field("f", label, s.nums[i], ui.FieldSpec { h: .Fixed { pt: 30.0 }, style: st }) { move x => Msg.Num { index: i, change: move x } } }
+    }
+}
+
+priv fn inspector(mut v: ui.View<Msg>, s: State, l: Look) {
+    let st = v.style(ui.Style { bg: .Some(c(l.panel)), border_w: 1.0, border: .Some(c(l.line)) })
+    v.col("right", ui.Box { w: px(RIGHT), h: .Fill, style: st }) { mut v =>
+        v.scroll("s", ui.Box { h: .Fill }) { mut v =>
+            v.col("in", ui.Box { gap: 11.0, pad: ui.Insets.all(16.0) }) { mut v =>
+                let all = s.items()
+                if all.is_empty() { nothing(mut v, s, l); return }
+                let it = all[0].clone()
+                let one = all.len() == 1
+                words(mut v, "h", if !one { s.t("${all.len()} things picked", "${all.len()} Elemente gewählt") } else { match it.kind { .Photo => s.t("Photo", "Foto"), .Text => s.t("Text", "Text"), .Shape => s.t("Colored area", "Farbfläche"), .Month => s.t("Month calendar", "Monatskalender"), .Year => s.t("Year calendar", "Jahreskalender") } }, 16.0, ui.FACE_MEDIUM, l.text)
+                v.row("tools", ui.Box { gap: 4.0 }) { mut v =>
+                    tool(mut v, "dup", "copy", s.t("Duplicate, Ctrl D", "Duplizieren, Strg D"), l, false, true, .Duplicate)
+                    tool(mut v, "turn", "turn", s.t("Turn by 90°", "Um 90° drehen"), l, false, one, .Turn)
+                    tool(mut v, "front", "front", s.t("To the front", "Nach vorn"), l, false, true, .Order("front"))
+                    tool(mut v, "lower", "lower", s.t("To the back", "Nach hinten"), l, false, true, .Order("back"))
+                    v.space()
+                    tool(mut v, "del", "trash", s.t("Delete", "Löschen"), ending(l), false, true, .Delete)
+                }
+                if one { match it.kind { .Photo => photo_part(mut v, s, l, it), .Text => text_part(mut v, s, l, it), .Shape => { ink_part(mut v, s, l, it.color); edge_part(mut v, s, l, it) }, _ => { font_part(mut v, s, l, it); ink_part(mut v, s, l, it.color) } } }
+                rule(mut v, "r1", l)
+                head(mut v, "ah", if one { s.t("Line up on the page", "Auf der Seite ausrichten") } else { s.t("Line up with each other", "Aneinander ausrichten") }, l)
+                v.row("align", ui.Box { gap: 2.0 }) { mut v =>
+                    tool(mut v, "l", "left", s.t("Left", "Links"), l, false, true, .Line_up("left"))
+                    tool(mut v, "c", "center", s.t("Center", "Mitte"), l, false, true, .Line_up("center"))
+                    tool(mut v, "r", "right", s.t("Right", "Rechts"), l, false, true, .Line_up("right"))
+                    tool(mut v, "t", "top", s.t("Top", "Oben"), l, false, true, .Line_up("top"))
+                    tool(mut v, "m", "middle", s.t("Middle", "Mitte"), l, false, true, .Line_up("middle"))
+                    tool(mut v, "b", "bottom", s.t("Bottom", "Unten"), l, false, true, .Line_up("bottom"))
+                    if all.len() > 2 { tool(mut v, "s", "spread", s.t("Even spaces", "Gleiche Abstände"), l, false, true, .Line_up("spread")) }
+                }
+                if one {
+                    head(mut v, "ph", s.t("Place and size, in mm", "Lage und Größe, in mm"), l)
+                    v.row("n1", ui.Box { gap: 8.0 }) { mut v => number(mut v, s, l, 0, s.t("Left", "Links")); number(mut v, s, l, 1, s.t("Top", "Oben")) }
+                    v.row("n2", ui.Box { gap: 8.0 }) { mut v => number(mut v, s, l, 2, s.t("Width", "Breite")); number(mut v, s, l, 3, s.t("Height", "Höhe")) }
+                    v.row("n3", ui.Box { gap: 8.0 }) { mut v => number(mut v, s, l, 4, s.t("Turn °", "Dreh. °")); v.row("e", ui.Box { w: .Fill }) { mut v => v.space() } }
+                }
+            }
+        }
+    }
+}
+
+/// With nothing picked: the page, and what needs a look before printing.
+priv fn nothing(mut v: ui.View<Msg>, s: State, l: Look) {
+    words(mut v, "h", page_name(s, s.page), 16.0, ui.FACE_MEDIUM, l.text)
+    words(mut v, "how", s.t("Click something on the page to change it. Drag over several things to pick them together.", "Klick etwas auf der Seite an, um es zu ändern. Zieh über mehrere Dinge, um sie zusammen zu wählen."), 13.0, ui.FACE_REGULAR, l.quiet)
+    rule(mut v, "r", l)
+    if s.issues.is_empty() { words(mut v, "ok", s.t("Everything is ready to print.", "Alles ist druckbereit."), 13.0, ui.FACE_REGULAR, l.quiet) }
+    else {
+        head(mut v, "ih", s.t("Check before printing", "Vor dem Drucken prüfen"), l)
+        for i in 0..std.num.min(s.issues.len(), 12) { v.row_at("issue", i, ui.Box {}) { mut v => problem(mut v, s, l, i) } }
+    }
+    rule(mut v, "r2", l)
+    head(mut v, "kh", s.t("Good to know", "Gut zu wissen"), l)
+    let tips = [s.t("Double-click a photo and drag to choose what shows.", "Foto doppelklicken und ziehen, um den Ausschnitt zu wählen."), s.t("Ctrl and the wheel zoom in on a spot.", "Strg und Mausrad vergrößern eine Stelle."), s.t("Arrow keys move things by half a millimeter, with Shift by 5.", "Pfeiltasten schieben um einen halben Millimeter, mit Umschalt um 5."), s.t("Right-click for more.", "Rechtsklick für mehr.")]
+    for i in 0u64..4 { v.row_at("tip", i, ui.Box {}) { mut v => words(mut v, "t", tips[i], 12.0, ui.FACE_REGULAR, l.quiet) } }
+}
+
+priv fn photo_part(mut v: ui.View<Msg>, s: State, l: Look, it: leporello.Item) {
+    if it.photo == 0 { words(mut v, "e", s.t("Empty frame. Drag a photo in, or click one on the left.", "Leerer Rahmen. Zieh ein Foto hinein oder klick links eins an."), 13.0, ui.FACE_REGULAR, l.quiet) }
+    else {
+        head(mut v, "z", s.t("Zoom: ${(it.zoom * 100.0 + 0.5).to_i64()} %", "Zoom: ${(it.zoom * 100.0 + 0.5).to_i64()} %"), l)
+        slider(mut v, "zoom", "Zoom", it.zoom, 1.0, 4.0, 0.02, 238.0, l) { x => Msg.Crop(x) }
+        if s.p.photo_index(it.photo) is .Some(i) {
+            let dpi = leporello.scene.sharpness(s.p.photos[i], it).to_i64()
+            words(mut v, "dpi", if dpi >= 200 { s.t("Prints sharp ($dpi dpi)", "Wird scharf gedruckt ($dpi dpi)") } else if dpi >= 150 { s.t("Good enough ($dpi dpi)", "Reicht aus ($dpi dpi)") } else { s.t("Too small, prints soft ($dpi dpi)", "Zu klein, wird unscharf ($dpi dpi)") }, 12.0, ui.FACE_REGULAR, if dpi < 150 { l.warn } else { l.quiet })
+        }
+    }
+    edge_part(mut v, s, l, it)
+}
+
+priv fn edge_part(mut v: ui.View<Msg>, s: State, l: Look, it: leporello.Item) {
+    head(mut v, "bh", if it.border <= 0.0 { s.t("Border: none", "Rand: keiner") } else { s.t("Border: ${it.border.to_i64()} mm", "Rand: ${it.border.to_i64()} mm") }, l)
+    slider(mut v, "edge", s.t("Border", "Rand"), it.border, 0.0, 15.0, 1.0, 238.0, l) { x => Msg.Edge(x) }
+    if it.border > 0.0 { swatches(mut v, "edgeink", INKS1, it.border_color, l) { x => Msg.EdgeInk(x.clone()) } }
+}
+
+priv fn ink_part(mut v: ui.View<Msg>, s: State, l: Look, now: str) {
+    head(mut v, "ch", s.t("Color", "Farbe"), l)
+    swatches(mut v, "ink", INKS1, now, l) { x => Msg.Ink(x.clone()) }
+    hex(mut v, s, l)
+}
+
+priv fn font_part(mut v: ui.View<Msg>, s: State, l: Look, it: leporello.Item) {
+    head(mut v, "fh", s.t("Font", "Schrift"), l)
+    let now: u64 = 0
+    for i in 0u64..5 { if leporello.font.FAMILIES[i] == it.font { now = i } }
+    choice(mut v, s, "font", [s.t("Plain", "Schlicht"), s.t("Classic", "Klassisch"), s.t("Elegant", "Elegant"), s.t("Modern", "Modern"), s.t("Handwriting", "Handschrift")], now) { i => Msg.Font(i) }
+}
+
+priv fn text_part(mut v: ui.View<Msg>, s: State, l: Look, it: leporello.Item) {
+    for i in 0..s.lines.len() {
+        v.row_at("line", i, ui.Box {}) { mut v =>
+            let st = hint_style(mut v, l, s.lines[i])
+            v.text_field("f", if i == 0 { s.t("Text", "Text") } else { s.t("Next line", "Nächste Zeile") }, s.lines[i], ui.FieldSpec { h: .Fixed { pt: 34.0 }, style: st }) { move x => Msg.Line { index: i, change: move x } }
+            v.on_key(.Enter, ui.Mods {}, .SplitLine(i))
+            if i > 0 {
+                v.on_key(.Up, ui.Mods {}, .GoLine(i - 1))
+                if s.lines[i].selection.anchor == 0 && s.lines[i].selection.caret == 0 { v.on_key(.Backspace, ui.Mods {}, .JoinLine(i)) }
+            }
+            if i + 1 < s.lines.len() { v.on_key(.Down, ui.Mods {}, .GoLine(i + 1)) }
+        }
+    }
+    words(mut v, "more", s.t("Enter starts a new line.", "Eingabetaste beginnt eine neue Zeile."), 12.0, ui.FACE_REGULAR, l.quiet)
+    font_part(mut v, s, l, it)
+    v.row("style", ui.Box { gap: 4.0, align: .Center }) { mut v =>
+        number(mut v, s, l, 5, s.t("Size", "Größe"))
+        button(mut v, "bold", s.t("Bold", "Fett"), .Hug, l, it.bold, .Bold)
+    }
+    v.row("side", ui.Box { gap: 4.0 }) { mut v =>
+        tool(mut v, "l", "tleft", s.t("Left", "Links"), l, it.align == .Left, true, .Side(.Left))
+        tool(mut v, "c", "tcenter", s.t("Center", "Mitte"), l, it.align == .Center, true, .Side(.Center))
+        tool(mut v, "r", "tright", s.t("Right", "Rechts"), l, it.align == .Right, true, .Side(.Right))
+    }
+    ink_part(mut v, s, l, it.color)
+}
+
+// ---- Bottom: all pages
+
+fn page_name(s: State, i: u64) -> str {
+    if s.made.family == .Book && i == 0 { s.t("Front cover", "Titelseite") } else if s.made.family == .Book && i + 1 == s.p.pages.len() { s.t("Back cover", "Rückseite") }
+    else if s.made.family == .Book { s.t("Page $i", "Seite $i") } else { s.t("Page ${i + 1}", "Seite ${i + 1}") }
+}
+
+priv fn strip(mut v: ui.View<Msg>, s: State, l: Look) {
+    let all = s.spreads()
+    let book = s.made.family == .Book
+    let k = std.num.min(74.0 / s.made.h, 84.0 / s.made.w)
+    let one = s.made.w * k
+    let each = (if book { one * 2.0 } else { one }) + 18.0
+    let room = s.wide.to_f64() - 90.0 - (if book { 190.0 } else { 0.0 })
+    let fits = std.num.max((room / each).to_i64(), 1)
+    let now: i64 = 0
+    for i in 0..all.len() { if all[i].contains(s.page) { now = i.to_i64() } }
+    let last = std.num.max(all.len().to_i64() - fits, 0)
+    let first = std.num.clamp(now - fits / 2 + s.strip * std.num.max(fits - 1, 1), 0, last)
+    let st = v.style(ui.Style { bg: .Some(c(l.panel)), border_w: 1.0, border: .Some(c(l.line)), pad: ui.Insets.xy(10.0, 8.0) })
+    v.row("strip", ui.Box { h: px(BOTTOM), gap: 8.0, align: .Center, style: st }) { mut v =>
+        tool(mut v, "before", "back", s.t("Earlier pages", "Frühere Seiten"), l, false, first > 0, if first > 0 { .Strip(-1) } else { .Fit })
+        v.row("pages", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            for n in first..std.num.min(first + fits, all.len().to_i64()) {
+                let pair = all[n.to_u64()].clone()
+                let on = n == now
+                let ring = v.style(ui.Style { border_w: 2.0, border: .Some(c(if on { BLUE } else { l.line })), hover_border: .Some(c(if on { BLUE } else { l.quiet })), pad: ui.Insets.all(2.0), bg: .Some(c(l.raised)), radius: 3.0 })
+                v.col_ix(n.to_u64(), ui.Box { w: px(one * pair.len().to_f64() + 4.0), gap: 4.0, align: .Center }) { mut v =>
+                    v.on_click(.ShowPage(pair[0]))
+                    v.row("pic", ui.Box { h: px(s.made.h * k + 4.0), style: ring }) { mut v =>
+                        let size = ui.Size { w: one.to_f32(), h: (s.made.h * k).to_f32() }
+                        for i in pair { v.stack_ix(i, ui.Box { w: .Fixed { pt: size.w }, h: .Fixed { pt: size.h } }) { mut v => for t in s.thumbs { if t.page == s.p.pages[i].id && !t.image.is_none() { v.image("i", size, t.image) } } } }
+                    }
+                    let small = v.style(ui.Style { font: ui.Font.aligned(11.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, .Center), color: .Some(c(if on { l.text } else { l.quiet })) })
+                    let name = if pair.len() == 2 { "${pair[0]}–${pair[1]}" } else if book && pair[0] == 0 { s.t("Front", "Vorn") } else if book && pair[0] + 1 == s.p.pages.len() { s.t("Back", "Hinten") } else if book { "${pair[0]}" } else { "${pair[0] + 1}" }
+                    v.text_box("n", name, .Fill, .Hug, small)
+                }
+            }
+        }
+        tool(mut v, "after", "next", s.t("Later pages", "Spätere Seiten"), l, false, first < last, if first < last { .Strip(1) } else { .Fit })
+        if book {
+            gap(mut v, "g", l)
+            let inner = s.page > 0 && s.page + 1 < s.p.pages.len()
+            let pair = s.slots()
+            v.row("do", ui.Box { w: .Fixed { pt: 168.0 }, gap: 2.0 }) { mut v =>
+                tool(mut v, "left", "moveleft", s.t("Move double page left", "Doppelseite nach links"), ending(l), false, pair.len() == 2 && pair[0] >= 4, .MovePages(-1))
+                tool(mut v, "right", "moveright", s.t("Move double page right", "Doppelseite nach rechts"), ending(l), false, pair.len() == 2 && pair[0] + 3 < s.p.pages.len() - 1, .MovePages(1))
+                tool(mut v, "add", "plus", s.t("Add a double page", "Doppelseite einfügen"), l, false, true, .MorePages)
+                tool(mut v, "copy", "copy", s.t("Duplicate double page", "Doppelseite duplizieren"), ending(l), false, inner, .CopyPages)
+                tool(mut v, "del", "trash", s.t("Delete double page", "Doppelseite löschen"), ending(l), false, inner, .FewerPages)
+            }
+        }
+    }
+}
